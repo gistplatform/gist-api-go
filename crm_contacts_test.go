@@ -704,3 +704,20 @@ func TestBatchRejectsBinaryInput(t *testing.T) {
 		t.Fatal("unexpected request")
 	}
 }
+
+func TestInvalidContactSelectorsNeverDispatch(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	client := mustNewClient(t, server.URL())
+	for _, lookup := range []gist.ContactLookup{
+		{Email: []string{"a@example.com", "b@example.com"}},
+		{Email: true}, {UserID: []int{}}, {UserID: false}, {UserID: 1.2},
+	} {
+		_, err := client.Contacts.DeleteBy(context.Background(), lookup)
+		requireArgError(t, err, "must be")
+	}
+	if server.Count() != 0 {
+		t.Fatal("invalid selector sent a deletion request")
+	}
+}

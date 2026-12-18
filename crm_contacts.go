@@ -119,6 +119,16 @@ func crmContactCompanyBody(params ContactCompanyParams) map[string]any {
 }
 
 func crmContactIdentifierQuery(lookup ContactLookup) (map[string]any, error) {
+	if lookup.Email != nil {
+		if _, ok := lookup.Email.(string); !ok {
+			return nil, &ArgumentError{Message: "email must be a string"}
+		}
+	}
+	if _, text := lookup.UserID.(string); !text && lookup.UserID != nil {
+		if _, err := validateID(lookup.UserID, "user_id"); err != nil {
+			return nil, err
+		}
+	}
 	return requireExactlyOne([]string{"email", "user_id"}, map[string]any{
 		"email":   lookup.Email,
 		"user_id": lookup.UserID,

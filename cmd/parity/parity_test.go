@@ -1,0 +1,1101 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+func TestDefaultInventoryIsCompleteAndValid(t *testing.T) {
+	inv := defaultInventory()
+	if err := validateInventory(inv); err != nil {
+		t.Fatalf("default inventory invalid: %v", err)
+	}
+	if len(inv.Operations) != 130 {
+		t.Fatalf("operations = %d, want 130", len(inv.Operations))
+	}
+	if len(inv.Cases) != 442 {
+		t.Fatalf("cases = %d, want 442", len(inv.Cases))
+	}
+	ops := map[string]bool{}
+	for _, op := range inv.Operations {
+		if ops[op] {
+			t.Fatalf("duplicate operation %q", op)
+		}
+		ops[op] = true
+	}
+	wantCases := make([]string, 0, 442)
+	for i := 1; i <= 132; i++ {
+		wantCases = append(wantCases, fmt.Sprintf("CORE-%03d", i))
+	}
+	for i := 1; i <= 310; i++ {
+		wantCases = append(wantCases, fmt.Sprintf("RES-%03d", i))
+	}
+	if strings.Join(inv.Cases, ",") != strings.Join(wantCases, ",") {
+		t.Fatalf("case inventory does not match CORE-001..132 + RES-001..310")
+	}
+	for op, cases := range inv.OperationCases {
+		if !ops[op] {
+			t.Fatalf("operationCases references unknown operation %q", op)
+		}
+		for _, c := range cases {
+			if !containsString(inv.Cases, c) {
+				t.Fatalf("operationCases[%s] references unknown case %q", op, c)
+			}
+		}
+	}
+	if len(mergedOperationCases(inv)) == 0 {
+		t.Fatal("operation case mapping is empty")
+	}
+	// Every operation must have a case mapping or be explicitly discoverable
+	// from an extra operation test. The three company_notes methods have no
+	// contract case in the reference suite.
+	missing := []string{}
+	for _, op := range inv.Operations {
+		if len(inv.OperationCases[op]) == 0 {
+			missing = append(missing, op)
+		}
+	}
+	wantMissing := []string{"company_notes.find", "company_notes.update", "company_notes.delete"}
+	if strings.Join(missing, ",") != strings.Join(wantMissing, ",") {
+		t.Fatalf("operations without mapped cases = %v, want %v", missing, wantMissing)
+	}
+	if len(inv.ApprovedDivergences) != 1 {
+		t.Fatalf("approved divergences = %v, want only CORE-038", inv.ApprovedDivergences)
+	}
+	if _, ok := inv.ApprovedDivergences["CORE-038"]; !ok {
+		t.Fatalf("CORE-038 is not marked as the approved divergence: %v", inv.ApprovedDivergences)
+	}
+	if !strings.Contains(inv.ApprovedDivergences["CORE-038"], "APIError") {
+		t.Fatalf("CORE-038 divergence must describe the typed APIError: %q", inv.ApprovedDivergences["CORE-038"])
+	}
+}
+
+func TestValidateInventoryRejectsBadShapes(t *testing.T) {
+	base := defaultInventory()
+	clone := func() parityInventory {
+		out := base
+		out.Operations = append([]string(nil), base.Operations...)
+		out.Cases = append([]string(nil), base.Cases...)
+		out.OperationCases = map[string][]string{}
+		for k, v := range base.OperationCases {
+			out.OperationCases[k] = append([]string(nil), v...)
+		}
+		out.ApprovedDivergences = map[string]string{}
+		for k, v := range base.ApprovedDivergences {
+			out.ApprovedDivergences[k] = v
+		}
+		return out
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*parityInventory)
+		want   string
+	}{
+		{
+			name:   "duplicate operation",
+			mutate: func(inv *parityInventory) { inv.Operations = append(inv.Operations, inv.Operations[0]) },
+			want:   "duplicate",
+		},
+		{
+			name:   "duplicate case",
+			mutate: func(inv *parityInventory) { inv.Cases = append(inv.Cases, inv.Cases[0]) },
+			want:   "duplicate",
+		},
+		{
+			name: "missing operation",
+			mutate: func(inv *parityInventory) {
+				inv.Operations = inv.Operations[:len(inv.Operations)-1]
+			},
+			want: "130",
+		},
+		{
+			name:   "extra case",
+			mutate: func(inv *parityInventory) { inv.Cases = append(inv.Cases, "RES-999") },
+			want:   "unexpected cases",
+		},
+		{
+			name: "unknown mapped operation",
+			mutate: func(inv *parityInventory) {
+				inv.OperationCases["nope.list"] = []string{"RES-001"}
+			},
+			want: "unknown operation",
+		},
+		{
+			name: "unknown mapped case",
+			mutate: func(inv *parityInventory) {
+				inv.OperationCases["contacts.list"] = append(inv.OperationCases["contacts.list"], "RES-999")
+			},
+			want: "unknown case",
+		},
+		{
+			name: "approved divergence for unknown case",
+			mutate: func(inv *parityInventory) {
+				inv.ApprovedDivergences["RES-999"] = "not approved"
+			},
+			want: "approved divergence",
+		},
+		{
+			name: "extra approved divergence",
+			mutate: func(inv *parityInventory) {
+				inv.ApprovedDivergences["CORE-037"] = "not approved"
+			},
+			want: "approved divergences",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := clone()
+			tt.mutate(&inv)
+			err := validateInventory(inv)
+			if err == nil {
+				t.Fatal("expected validation error")
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tt.want)) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tt.want)
+			}
+		})
+	}
+}
+
+func TestOperationSelectorUsesGoPascalCaseNames(t *testing.T) {
+	tests := []struct {
+		op   string
+		want string
+	}{
+		{"client.token_info", "TokenInfo"},
+		{"contacts.list", "Contacts.List"},
+		{"contacts.find_by", "Contacts.FindBy"},
+		{"contacts.batch_create", "Contacts.BatchCreate"},
+		{"contacts.batch_status", "Contacts.BatchStatus"},
+		{"contacts.add_company", "Contacts.AddCompany"},
+		{"contacts.remove_company", "Contacts.RemoveCompany"},
+		{"conversations.team_counts", "Conversations.TeamCounts"},
+		{"conversations.teammate_counts", "Conversations.TeammateCounts"},
+		{"tags.tag_contacts", "Tags.TagContacts"},
+		{"tags.untag_contacts", "Tags.UntagContacts"},
+		{"subscription_types.unsubscribe", "SubscriptionTypes.Unsubscribe"},
+		{"company_properties.create", "CompanyProperties.Create"},
+		{"contact_notes.find", "ContactNotes.Find"},
+		{"company_notes.delete", "CompanyNotes.Delete"},
+		{"news_centers.list", "NewsCenters.List"},
+		{"news_items.create", "NewsItems.Create"},
+		{"assets.upload", "Assets.Upload"},
+		{"ecommerce.stores.list", "Ecommerce.Stores.List"},
+		{"ecommerce.carts.delete", "Ecommerce.Carts.Delete"},
+		{"ecommerce.categories.update", "Ecommerce.Categories.Update"},
+		// Case and acronym rules for drift additions.
+		{"client.api_url", "APIURL"},
+		{"ecommerce.orders.find_by_id", "Ecommerce.Orders.FindByID"},
+		{"contacts.find_by_url", "Contacts.FindByURL"},
+		{"assets.upload_api_id", "Assets.UploadAPIID"},
+	}
+	for _, tt := range tests {
+		got, err := operationSelector(tt.op)
+		if err != nil {
+			t.Errorf("operationSelector(%q) error: %v", tt.op, err)
+			continue
+		}
+		if strings.Join(got, ".") != tt.want {
+			t.Errorf("operationSelector(%q) = %q, want %q", tt.op, strings.Join(got, "."), tt.want)
+		}
+	}
+	for _, bad := range []string{"", "client", "client.", "client.a.b", "contacts", ".contacts.list", "contacts..list", "contacts.list."} {
+		if _, err := operationSelector(bad); err == nil {
+			t.Errorf("operationSelector(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestAllInventoryOperationsMapToDistinctSelectors(t *testing.T) {
+	inv := defaultInventory()
+	seen := map[string]string{}
+	for _, op := range inv.Operations {
+		path, err := operationSelector(op)
+		if err != nil {
+			t.Fatalf("operationSelector(%q): %v", op, err)
+		}
+		key := strings.Join(path, ".")
+		if other, ok := seen[key]; ok {
+			t.Fatalf("operations %q and %q both map to %q", other, op, key)
+		}
+		seen[key] = op
+	}
+	for _, key := range []string{
+		"TokenInfo",
+		"Contacts.FindBy",
+		"CompanyProperties.Create",
+		"ContactNotes.List",
+		"CompanyNotes.List",
+		"Ecommerce.Stores.List",
+		"Ecommerce.Customers.Update",
+		"Ecommerce.Carts.Delete",
+		"NewsCenters.Find",
+		"NewsItems.Delete",
+	} {
+		if _, ok := seen[key]; !ok {
+			t.Errorf("expected selector %q in mapped inventory", key)
+		}
+	}
+}
+
+func TestCaseTestNames(t *testing.T) {
+	if got := caseTestName("CORE-001"); got != "TestCORE001" {
+		t.Fatalf("caseTestName(CORE-001) = %q", got)
+	}
+	if got := caseTestName("RES-310"); got != "TestRES310" {
+		t.Fatalf("caseTestName(RES-310) = %q", got)
+	}
+}
+
+func TestParseContractAndCompare(t *testing.T) {
+	inv := defaultInventory()
+	text := syntheticContract(inv.Operations, inv.Cases)
+	parsed, err := parseContract(text)
+	if err != nil {
+		t.Fatalf("parseContract: %v", err)
+	}
+	if err := compareContract(inv, parsed); err != nil {
+		t.Fatalf("compareContract: %v", err)
+	}
+
+	smallOps := []string{"client.token_info", "contacts.list", "ecommerce.stores.list"}
+	smallCases := []string{"CORE-001", "RES-001"}
+	small, err := parseContract(syntheticContract(smallOps, smallCases))
+	if err != nil {
+		t.Fatalf("parseContract small: %v", err)
+	}
+	if strings.Join(small.Operations, ",") != strings.Join(smallOps, ",") {
+		t.Fatalf("parsed operations = %v", small.Operations)
+	}
+	if strings.Join(small.Cases, ",") != strings.Join(smallCases, ",") {
+		t.Fatalf("parsed cases = %v", small.Cases)
+	}
+}
+
+func TestParseContractRejectsMalformedAndDuplicates(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"missing heading", "# Contract\n", "missing"},
+		{"empty operations", "## Operation inventory\n\n| Operation | Verb |\n| --- | --- |\n", "no entries"},
+		{"duplicate operation", "## Operation inventory\n| Operation |\n| --- |\n| contacts.list |\n| contacts.list |\n", "duplicate"},
+		{"duplicate case", "## Operation inventory\n| Operation |\n| --- |\n| contacts.list |\n| CORE-001 | x |\n| CORE-001 | x |\n", "duplicate"},
+		{"bad case id", "## Operation inventory\n| Operation |\n| --- |\n| contacts.list |\n| RES-1 | x |\n", "invalid contract case ID"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseContract(tt.text)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tt.want)) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tt.want)
+			}
+		})
+	}
+}
+
+func TestCompareContractRejectsDrift(t *testing.T) {
+	inv := defaultInventory()
+	tests := []struct {
+		name     string
+		ops      []string
+		cases    []string
+		wantText string
+	}{
+		{
+			name:     "missing operation",
+			ops:      removeString(inv.Operations, "contacts.find"),
+			cases:    inv.Cases,
+			wantText: "contacts.find",
+		},
+		{
+			name:     "extra operation",
+			ops:      append(append([]string(nil), inv.Operations...), "contacts.mystery"),
+			cases:    inv.Cases,
+			wantText: "contacts.mystery",
+		},
+		{
+			name:     "operation order",
+			ops:      swapFirstTwo(inv.Operations),
+			cases:    inv.Cases,
+			wantText: "operation order",
+		},
+		{
+			name:     "missing case",
+			ops:      inv.Operations,
+			cases:    removeString(inv.Cases, "RES-310"),
+			wantText: "RES-310",
+		},
+		{
+			name:     "extra case",
+			ops:      inv.Operations,
+			cases:    append(append([]string(nil), inv.Cases...), "RES-999"),
+			wantText: "RES-999",
+		},
+		{
+			name:     "case order",
+			ops:      inv.Operations,
+			cases:    swapFirstTwo(inv.Cases),
+			wantText: "case order",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := parseContract(syntheticContract(tt.ops, tt.cases))
+			if err != nil {
+				t.Fatalf("parseContract: %v", err)
+			}
+			err = compareContract(inv, parsed)
+			if err == nil {
+				t.Fatal("expected drift error")
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tt.wantText)) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tt.wantText)
+			}
+		})
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func mergedOperationCases(inv parityInventory) map[string][]string {
+	out := map[string][]string{}
+	for op, cases := range inv.OperationCases {
+		out[op] = cases
+	}
+	return out
+}
+
+func syntheticContract(operations, cases []string) string {
+	var b strings.Builder
+	b.WriteString("# Synthetic SDK contract\n\n## Operation inventory\n\n")
+	b.WriteString("| Operation | Verb | Path |\n| --- | --- | --- |\n")
+	for _, op := range operations {
+		fmt.Fprintf(&b, "| %s | GET | /synthetic |\n", op)
+	}
+	b.WriteString("\n## Named behavioural cases\n\n")
+	b.WriteString("| Case ID | Ruby example | Behaviour | Input | Expected outcome |\n")
+	b.WriteString("| --- | --- | --- | --- | --- |\n")
+	for _, c := range cases {
+		fmt.Fprintf(&b, "| %s | synthetic | synthetic | synthetic | synthetic |\n", c)
+	}
+	return b.String()
+}
+
+func removeString(values []string, remove string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v != remove {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func swapFirstTwo(values []string) []string {
+	out := append([]string(nil), values...)
+	if len(out) > 1 {
+		out[0], out[1] = out[1], out[0]
+	}
+	return out
+}
+
+func TestResolveOperationsReadsReachableExportedAPI(t *testing.T) {
+	dir := writeGistFixture(t, map[string]string{
+		"gist.go": `package gist
+
+import "context"
+
+type Client struct {
+	Contacts  *ContactsResource
+	Ecommerce *EcommerceResource
+	BaseURL   string
+}
+
+func (c *Client) TokenInfo(ctx context.Context) (map[string]any, error) { return nil, nil }
+
+type ContactsResource struct{}
+
+func (c *ContactsResource) List(ctx context.Context) (map[string]any, error) {
+	return nil, nil
+}
+func (c *ContactsResource) FindBy(ctx context.Context, params any) (map[string]any, error) {
+	return nil, nil
+}
+
+type EcommerceResource struct {
+	Stores *StoresResource
+}
+
+type StoresResource struct{}
+
+func (s *StoresResource) List(ctx context.Context) (map[string]any, error) {
+	return nil, nil
+}
+`,
+	})
+	ops := []string{"client.token_info", "contacts.list", "contacts.find_by", "ecommerce.stores.list"}
+	got, err := resolveOperations(dir, ops)
+	if err != nil {
+		t.Fatalf("resolveOperations: %v", err)
+	}
+	want := map[string]string{
+		"client.token_info":     "gist.Client.TokenInfo",
+		"contacts.list":         "gist.Client.Contacts.List",
+		"contacts.find_by":      "gist.Client.Contacts.FindBy",
+		"ecommerce.stores.list": "gist.Client.Ecommerce.Stores.List",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("resolved %d operations, want %d: %v", len(got), len(want), got)
+	}
+	for op, symbol := range want {
+		if got[op] != symbol {
+			t.Errorf("resolved[%s] = %q, want %q", op, got[op], symbol)
+		}
+	}
+}
+
+func TestResolveOperationsRejectsFixtureDrift(t *testing.T) {
+	tests := []struct {
+		name string
+		ops  []string
+		src  string
+		want []string
+	}{
+		{
+			name: "missing Client type",
+			ops:  []string{"client.token_info"},
+			src:  "package gist\ntype Other struct{}\n",
+			want: []string{"Client"},
+		},
+		{
+			name: "missing method",
+			ops:  []string{"contacts.delete"},
+			src: `package gist
+type Client struct { Contacts *ContactsResource }
+type ContactsResource struct{}
+func (c *ContactsResource) List() {}
+`,
+			want: []string{"contacts.delete", "Contacts.Delete"},
+		},
+		{
+			name: "missing resource field",
+			ops:  []string{"teams.list"},
+			src: `package gist
+type Client struct { Contacts *ContactsResource }
+type ContactsResource struct{}
+func (c *ContactsResource) List() {}
+`,
+			want: []string{"teams.list", "Teams"},
+		},
+		{
+			name: "unexported method is not reachable",
+			ops:  []string{"contacts.list"},
+			src: `package gist
+type Client struct { Contacts *ContactsResource }
+type ContactsResource struct{}
+func (c *ContactsResource) list() {}
+`,
+			want: []string{"contacts.list", "List"},
+		},
+		{
+			name: "field is not a method",
+			ops:  []string{"contacts.list"},
+			src: `package gist
+type Client struct { Contacts *ContactsResource }
+type ContactsResource struct { List int }
+`,
+			want: []string{"contacts.list", "not a method"},
+		},
+		{
+			name: "method is not a resource field",
+			ops:  []string{"contacts.list"},
+			src: `package gist
+type Client struct{}
+func (c *Client) Contacts() *ContactsResource { return nil }
+type ContactsResource struct{}
+func (c *ContactsResource) List() {}
+`,
+			want: []string{"contacts.list", "not a resource field"},
+		},
+		{
+			name: "unexpected exported resource method",
+			ops:  []string{"contacts.list"},
+			src: `package gist
+type Client struct { Contacts *ContactsResource }
+type ContactsResource struct{}
+func (c *ContactsResource) List() {}
+func (c *ContactsResource) Unexpected() {}
+`,
+			want: []string{"unexpected exported operation", "Contacts.Unexpected"},
+		},
+		{
+			name: "unrelated type method is not reachable",
+			ops:  []string{"contacts.delete"},
+			src: `package gist
+type Client struct { Contacts *ContactsResource }
+type ContactsResource struct{}
+func (c *ContactsResource) List() {}
+type Other struct{}
+func (o *Other) Delete() {}
+`,
+			want: []string{"contacts.delete", "Delete"},
+		},
+		{
+			name: "no gist package files",
+			ops:  []string{"client.token_info"},
+			src:  "",
+			want: []string{"gist"},
+		},
+		{
+			name: "invalid source",
+			ops:  []string{"client.token_info"},
+			src:  "package gist\ntype Client struct {\n",
+			want: []string{"parse"},
+		},
+		{
+			name: "type check error",
+			ops:  []string{"client.token_info"},
+			src:  "package gist\ntype Client struct { Nope MissingType }\n",
+			want: []string{"type-check"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.src != "" {
+				writeFile(t, dir, "gist.go", tt.src)
+			}
+			_, err := resolveOperations(dir, tt.ops)
+			if err == nil {
+				t.Fatal("expected drift error")
+			}
+			lower := strings.ToLower(err.Error())
+			for _, want := range tt.want {
+				if !strings.Contains(lower, strings.ToLower(want)) {
+					t.Errorf("error %q does not contain %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
+
+func writeGistFixture(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		writeFile(t, dir, name, content)
+	}
+	return dir
+}
+
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		t.Fatalf("write fixture %s: %v", name, err)
+	}
+}
+
+func TestParseTestEvents(t *testing.T) {
+	stdout := strings.Join([]string{
+		`{"Action":"start","Package":"github.com/gistplatform/gist-api-go"}`,
+		`{"Action":"run","Package":"github.com/gistplatform/gist-api-go","Test":"TestCORE001"}`,
+		`{"Action":"output","Package":"github.com/gistplatform/gist-api-go","Test":"TestCORE001","Output":"=== RUN\n"}`,
+		`{"Action":"pass","Package":"github.com/gistplatform/gist-api-go","Test":"TestCORE001"}`,
+		`{"Action":"pass","Package":"github.com/gistplatform/gist-api-go"}`,
+	}, "\n")
+	events, err := parseTestEvents(stdout)
+	if err != nil {
+		t.Fatalf("parseTestEvents: %v", err)
+	}
+	if len(events) != 5 {
+		t.Fatalf("events = %d, want 5", len(events))
+	}
+	if events[2].Output == "" || events[3].Test != "TestCORE001" || events[3].Action != "pass" {
+		t.Fatalf("unexpected parsed events: %+v", events)
+	}
+	if _, err := parseTestEvents("not json\n"); err == nil {
+		t.Fatal("expected invalid JSON error")
+	}
+}
+
+func TestEvaluateTestsCoversAllOperationsAndCases(t *testing.T) {
+	inv := defaultInventory()
+	events := syntheticTestEvents(inv, []string{
+		"TestCompanyNotesFind",
+		"TestCompanyNotesUpdate",
+		"TestCompanyNotesDelete",
+		"TestClientDefaults",
+	})
+	summary, opTests, err := evaluateTests(inv, events)
+	if err != nil {
+		t.Fatalf("evaluateTests: %v", err)
+	}
+	if len(summary.Failed) != 0 || len(summary.Skipped) != 0 {
+		t.Fatalf("unexpected failures/skips: %+v", summary)
+	}
+	if !summary.TopPassed["TestCORE001"] || !summary.TopPassed["TestRES310"] {
+		t.Fatalf("required tests not recorded as passing")
+	}
+	if len(opTests) != 130 {
+		t.Fatalf("operation coverage = %d, want 130", len(opTests))
+	}
+	for _, op := range inv.Operations {
+		if len(opTests[op]) == 0 {
+			t.Errorf("operation %s has no covering tests", op)
+		}
+	}
+	assertContainsTest(t, opTests["client.token_info"], "TestCORE017")
+	assertContainsTest(t, opTests["client.token_info"], "TestCORE018")
+	assertContainsTest(t, opTests["contacts.list"], "TestRES068")
+	assertContainsTest(t, opTests["ecommerce.stores.list"], "TestRES148")
+	assertContainsTest(t, opTests["company_notes.find"], "TestCompanyNotesFind")
+	assertContainsTest(t, opTests["company_notes.update"], "TestCompanyNotesUpdate")
+	assertContainsTest(t, opTests["company_notes.delete"], "TestCompanyNotesDelete")
+}
+
+func TestEvaluateTestsFindsExtraOperationsInSubtests(t *testing.T) {
+	inv := defaultInventory()
+	events := syntheticTestEvents(inv, nil)
+	events = append(events,
+		goTestEvent{Action: "run", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations"},
+		goTestEvent{Action: "run", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations/company_notes.find"},
+		goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations/company_notes.find"},
+		goTestEvent{Action: "run", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations/company_notes.update"},
+		goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations/company_notes.update"},
+		goTestEvent{Action: "run", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations/company_notes.delete"},
+		goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations/company_notes.delete"},
+		goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go", Test: "TestOperations"},
+	)
+	_, opTests, err := evaluateTests(inv, events)
+	if err != nil {
+		t.Fatalf("evaluateTests: %v", err)
+	}
+	assertContainsTest(t, opTests["company_notes.find"], "TestOperations/company_notes.find")
+	assertContainsTest(t, opTests["company_notes.update"], "TestOperations/company_notes.update")
+	assertContainsTest(t, opTests["company_notes.delete"], "TestOperations/company_notes.delete")
+}
+
+func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
+	inv := defaultInventory()
+	tests := []struct {
+		name     string
+		mutate   func([]goTestEvent) []goTestEvent
+		wantText []string
+	}{
+		{
+			name: "missing case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool { return e.Test != "TestCORE001" })
+			},
+			wantText: []string{"missing case", "CORE-001", "TestCORE001"},
+		},
+		{
+			name: "unknown case CORE-133",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return append(events, passingTest("TestCORE133"))
+			},
+			wantText: []string{"unknown case", "TestCORE133"},
+		},
+		{
+			name: "unknown case RES-999",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return append(events, passingTest("TestRES999"))
+			},
+			wantText: []string{"unknown case", "TestRES999"},
+		},
+		{
+			name: "malformed case test name",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return append(events, passingTest("TestCORE001Extra"))
+			},
+			wantText: []string{"unknown case", "TestCORE001Extra"},
+		},
+		{
+			name: "skipped required test",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				for i := range events {
+					if events[i].Test == "TestCORE001" && events[i].Action == "pass" {
+						events[i].Action = "skip"
+					}
+				}
+				return events
+			},
+			wantText: []string{"skipped", "TestCORE001", "missing case", "CORE-001"},
+		},
+		{
+			name: "skipped subtest",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return append(events,
+					goTestEvent{Action: "run", Test: "TestCORE001/sub"},
+					goTestEvent{Action: "skip", Test: "TestCORE001/sub"},
+					goTestEvent{Action: "pass", Test: "TestCORE001"},
+				)
+			},
+			wantText: []string{"skipped", "TestCORE001/sub"},
+		},
+		{
+			name: "failed required test",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				for i := range events {
+					if events[i].Test == "TestRES001" && events[i].Action == "pass" {
+						events[i].Action = "fail"
+					}
+				}
+				return events
+			},
+			wantText: []string{"failed", "TestRES001", "missing case", "RES-001"},
+		},
+		{
+			name: "failed subtest",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return append(events,
+					goTestEvent{Action: "run", Test: "TestRES001/sub"},
+					goTestEvent{Action: "fail", Test: "TestRES001/sub"},
+				)
+			},
+			wantText: []string{"failed", "TestRES001/sub"},
+		},
+		{
+			name: "package failure",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return append(events, goTestEvent{Action: "fail", Package: "github.com/gistplatform/gist-api-go"})
+			},
+			wantText: []string{"package failed"},
+		},
+		{
+			name: "uncovered operations",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool {
+					return !strings.HasPrefix(e.Test, "TestCompanyNotes")
+				})
+			},
+			wantText: []string{"uncovered operation", "company_notes.find", "company_notes.update", "company_notes.delete"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := syntheticTestEvents(inv, []string{
+				"TestCompanyNotesFind",
+				"TestCompanyNotesUpdate",
+				"TestCompanyNotesDelete",
+			})
+			events = tt.mutate(events)
+			_, _, err := evaluateTests(inv, events)
+			if err == nil {
+				t.Fatal("expected parity error")
+			}
+			lower := strings.ToLower(err.Error())
+			for _, want := range tt.wantText {
+				if !strings.Contains(lower, strings.ToLower(want)) {
+					t.Errorf("error %q does not contain %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestFormatReportShowsMappingAndApprovedDivergence(t *testing.T) {
+	inv := defaultInventory()
+	symbols := map[string]string{}
+	for _, op := range inv.Operations {
+		path, err := operationSelector(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		symbols[op] = "gist.Client." + strings.Join(path, ".")
+	}
+	opTests := map[string][]string{}
+	for _, op := range inv.Operations {
+		if cases := inv.OperationCases[op]; len(cases) > 0 {
+			opTests[op] = []string{caseTestName(cases[0])}
+		} else {
+			opTests[op] = []string{"TestCompanyNotesFind"}
+		}
+	}
+	report := formatReport(inv, symbols, opTests)
+	for _, want := range []string{
+		"client.token_info | go=gist.Client.TokenInfo | tests=TestCORE017",
+		"contacts.find_by | go=gist.Client.Contacts.FindBy | tests=TestRES074",
+		"ecommerce.stores.list | go=gist.Client.Ecommerce.Stores.List | tests=TestRES148",
+		"company_notes.delete | go=gist.Client.CompanyNotes.Delete | tests=TestCompanyNotesFind",
+		"CORE-038",
+		"approved divergence",
+		"APIError",
+		"SUMMARY: operations=130/130; cases=442/442; approved_divergences=1",
+		"PARITY OK",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report missing %q", want)
+		}
+	}
+}
+
+func TestCLISuccessDriftAndFailureModes(t *testing.T) {
+	inv := defaultInventory()
+	dir := writeGistFixture(t, map[string]string{"gist.go": generatedFixtureSource(inv)})
+	events := syntheticTestEvents(inv, []string{
+		"TestCompanyNotesFind",
+		"TestCompanyNotesUpdate",
+		"TestCompanyNotesDelete",
+	})
+	runner := func(string) (string, string, error) { return marshalEvents(events), "", nil }
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI(nil, dir, runner, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("runCLI exit = %d, want 0; stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "PARITY OK") || !strings.Contains(stdout.String(), "CORE-038") {
+		t.Fatalf("unexpected stdout: %s", stdout.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+
+	contractPath := filepath.Join(t.TempDir(), "contract.md")
+	writeFile(t, filepath.Dir(contractPath), "contract.md", syntheticContract(inv.Operations, inv.Cases))
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{contractPath}, dir, runner, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("runCLI with contract exit = %d, want 0; stderr=%s", code, stderr.String())
+	}
+
+	driftPath := filepath.Join(t.TempDir(), "drift.md")
+	writeFile(t, filepath.Dir(driftPath), "drift.md", syntheticContract(removeString(inv.Operations, "contacts.find"), inv.Cases))
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{driftPath}, dir, runner, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "PARITY FAILED") || !strings.Contains(stderr.String(), "contract drift") || !strings.Contains(stderr.String(), "contacts.find") {
+		t.Fatalf("drift exit=%d stderr=%s", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{filepath.Join(t.TempDir(), "missing.md")}, dir, runner, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "PARITY FAILED") {
+		t.Fatalf("missing contract exit=%d stderr=%s", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI([]string{"a", "b"}, dir, runner, &stdout, &stderr)
+	if code != 2 || !strings.Contains(strings.ToLower(stderr.String()), "usage") {
+		t.Fatalf("usage exit=%d stderr=%s", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI(nil, dir, func(string) (string, string, error) { return "", "", fmt.Errorf("go test exploded") }, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "PARITY FAILED") || !strings.Contains(stderr.String(), "go test") {
+		t.Fatalf("runner failure exit=%d stderr=%s", code, stderr.String())
+	}
+
+	skipped := syntheticTestEvents(inv, []string{
+		"TestCompanyNotesFind", "TestCompanyNotesUpdate", "TestCompanyNotesDelete",
+	})
+	for i := range skipped {
+		if skipped[i].Test == "TestCORE001" && skipped[i].Action == "pass" {
+			skipped[i].Action = "skip"
+		}
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI(nil, dir, func(string) (string, string, error) { return marshalEvents(skipped), "", nil }, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "skipped") || !strings.Contains(stderr.String(), "TestCORE001") {
+		t.Fatalf("skipped exit=%d stderr=%s", code, stderr.String())
+	}
+}
+
+func TestEndToEndFixtureModuleRunsRealGoTest(t *testing.T) {
+	inv := defaultInventory()
+	dir := t.TempDir()
+	writeFile(t, dir, "go.mod", "module github.com/gistplatform/gist-api-go\n\ngo 1.22\n")
+	writeFile(t, dir, "gist.go", generatedFixtureSource(inv))
+	writeFile(t, dir, "fixture_test.go", generatedFixtureTests(inv, ""))
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI(nil, dir, executeGoTest, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("end-to-end exit = %d; stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+	report := stdout.String()
+	for _, want := range []string{
+		"PARITY OK",
+		"SUMMARY: operations=130/130; cases=442/442; approved_divergences=1",
+		"client.token_info | go=gist.Client.TokenInfo |",
+		"ecommerce.stores.list | go=gist.Client.Ecommerce.Stores.List | tests=TestRES148",
+		"CORE-038",
+		"approved divergence",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("end-to-end report missing %q", want)
+		}
+	}
+
+	writeFile(t, dir, "fixture_test.go", generatedFixtureTests(inv, "TestCORE001"))
+	stdout.Reset()
+	stderr.Reset()
+	code = runCLI(nil, dir, executeGoTest, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("skipped end-to-end exit = %d, want 1; stdout=%s", code, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "skipped") || !strings.Contains(stderr.String(), "TestCORE001") {
+		t.Fatalf("skipped end-to-end stderr = %s", stderr.String())
+	}
+}
+
+func syntheticTestEvents(inv parityInventory, extraTests []string) []goTestEvent {
+	events := []goTestEvent{
+		{Action: "start", Package: "github.com/gistplatform/gist-api-go"},
+	}
+	for _, c := range inv.Cases {
+		name := caseTestName(c)
+		events = append(events,
+			goTestEvent{Action: "run", Package: "github.com/gistplatform/gist-api-go", Test: name},
+			goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go", Test: name},
+		)
+	}
+	for _, name := range extraTests {
+		events = append(events,
+			goTestEvent{Action: "run", Package: "github.com/gistplatform/gist-api-go", Test: name},
+			goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go", Test: name},
+		)
+	}
+	events = append(events, goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go"})
+	return events
+}
+
+func passingTest(name string) goTestEvent {
+	return goTestEvent{Action: "pass", Package: "github.com/gistplatform/gist-api-go", Test: name}
+}
+
+func filterEvents(events []goTestEvent, keep func(goTestEvent) bool) []goTestEvent {
+	out := make([]goTestEvent, 0, len(events))
+	for _, e := range events {
+		if keep(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func assertContainsTest(t *testing.T, tests []string, want string) {
+	t.Helper()
+	for _, got := range tests {
+		if got == want {
+			return
+		}
+	}
+	t.Errorf("tests %v do not contain %q", tests, want)
+}
+
+func marshalEvents(events []goTestEvent) string {
+	var b strings.Builder
+	for _, e := range events {
+		data, _ := json.Marshal(e)
+		b.Write(data)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func generatedFixtureSource(inv parityInventory) string {
+	type node struct {
+		children map[string]bool
+		methods  map[string]bool
+	}
+	nodes := map[string]*node{"": {children: map[string]bool{}, methods: map[string]bool{}}}
+	getNode := func(prefix []string) *node {
+		key := strings.Join(prefix, ".")
+		n := nodes[key]
+		if n == nil {
+			n = &node{children: map[string]bool{}, methods: map[string]bool{}}
+			nodes[key] = n
+		}
+		return n
+	}
+	for _, op := range inv.Operations {
+		path, err := operationSelector(op)
+		if err != nil {
+			panic(err)
+		}
+		if len(path) == 1 {
+			getNode(nil).methods[path[0]] = true
+			continue
+		}
+		for i := 0; i < len(path)-1; i++ {
+			prefix := path[:i]
+			getNode(prefix).children[path[i]] = true
+			getNode(append(append([]string(nil), prefix...), path[i]))
+		}
+		getNode(path[:len(path)-1]).methods[path[len(path)-1]] = true
+	}
+	typeName := func(prefix []string) string {
+		if len(prefix) == 0 {
+			return "Client"
+		}
+		return strings.Join(prefix, "") + "Resource"
+	}
+	var prefixKeys []string
+	for key := range nodes {
+		prefixKeys = append(prefixKeys, key)
+	}
+	sort.Strings(prefixKeys)
+	var b strings.Builder
+	b.WriteString("package gist\n\n")
+	for _, key := range prefixKeys {
+		n := nodes[key]
+		var prefix []string
+		if key != "" {
+			prefix = strings.Split(key, ".")
+		}
+		fmt.Fprintf(&b, "type %s struct {\n", typeName(prefix))
+		for child := range n.children {
+			fmt.Fprintf(&b, "\t%s *%s\n", child, typeName(append(append([]string(nil), prefix...), child)))
+		}
+		b.WriteString("}\n")
+		for method := range n.methods {
+			fmt.Fprintf(&b, "func (c *%s) %s() {}\n", typeName(prefix), method)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func generatedFixtureTests(inv parityInventory, skipTest string) string {
+	var b strings.Builder
+	b.WriteString("package gist\n\nimport \"testing\"\n\n")
+	writeTest := func(name string) {
+		body := ""
+		if name == skipTest {
+			body = `t.Skip("fixture skip")`
+		}
+		fmt.Fprintf(&b, "func %s(t *testing.T) { %s }\n", name, body)
+	}
+	for _, c := range inv.Cases {
+		writeTest(caseTestName(c))
+	}
+	for _, name := range []string{"TestCompanyNotesFind", "TestCompanyNotesUpdate", "TestCompanyNotesDelete"} {
+		writeTest(name)
+	}
+	return b.String()
+}

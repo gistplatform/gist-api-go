@@ -1,0 +1,129 @@
+package gist_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	gist "github.com/gistplatform/gist-api-go"
+)
+
+func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"errors":["Something went wrong."]}`)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		call func() error
+	}{
+		{"articles.list", func() error { _, err := client.Articles.List(ctx); return err }},
+		{"articles.find", func() error { _, err := client.Articles.Find(ctx, "how-to"); return err }},
+		{"articles.create", func() error { _, err := client.Articles.Create(ctx, gist.ArticleParams{}); return err }},
+		{"articles.update", func() error { _, err := client.Articles.Update(ctx, "how-to", gist.ArticleParams{}); return err }},
+		{"articles.delete", func() error { _, err := client.Articles.Delete(ctx, "how-to"); return err }},
+		{"articles.search", func() error { _, err := client.Articles.Search(ctx); return err }},
+		{"articles.settings", func() error { _, err := client.Articles.Settings(ctx); return err }},
+		{"collections.list", func() error { _, err := client.Collections.List(ctx); return err }},
+		{"collections.find", func() error { _, err := client.Collections.Find(ctx, "getting-started"); return err }},
+		{"collections.create", func() error { _, err := client.Collections.Create(ctx, gist.CollectionParams{}); return err }},
+		{"collections.update", func() error {
+			_, err := client.Collections.Update(ctx, "getting-started", gist.CollectionParams{})
+			return err
+		}},
+		{"collections.delete", func() error { _, err := client.Collections.Delete(ctx, "getting-started"); return err }},
+		{"news_centers.list", func() error { _, err := client.NewsCenters.List(ctx); return err }},
+		{"news_centers.find", func() error { _, err := client.NewsCenters.Find(ctx, 1); return err }},
+		{"news_items.list", func() error { _, err := client.NewsItems.List(ctx, 7); return err }},
+		{"news_items.find", func() error { _, err := client.NewsItems.Find(ctx, 7, 11); return err }},
+		{"news_items.create", func() error { _, err := client.NewsItems.Create(ctx, 7, gist.NewsItemParams{}); return err }},
+		{"news_items.update", func() error {
+			_, err := client.NewsItems.Update(ctx, 7, 11, gist.NewsItemParams{})
+			return err
+		}},
+		{"news_items.delete", func() error { _, err := client.NewsItems.Delete(ctx, 7, 11); return err }},
+		{"ecommerce.stores.list", func() error { _, err := client.Ecommerce.Stores.List(ctx); return err }},
+		{"ecommerce.stores.find", func() error { _, err := client.Ecommerce.Stores.Find(ctx, 1); return err }},
+		{"ecommerce.stores.create", func() error {
+			_, err := client.Ecommerce.Stores.Create(ctx, gist.StoreParams{})
+			return err
+		}},
+		{"ecommerce.stores.update", func() error {
+			_, err := client.Ecommerce.Stores.Update(ctx, 1, gist.StoreParams{})
+			return err
+		}},
+		{"ecommerce.customers.find", func() error { _, err := client.Ecommerce.Customers.Find(ctx, 1, 2); return err }},
+		{"ecommerce.customers.create", func() error {
+			_, err := client.Ecommerce.Customers.Create(ctx, 1, gist.CustomerParams{})
+			return err
+		}},
+		{"ecommerce.customers.update", func() error {
+			_, err := client.Ecommerce.Customers.Update(ctx, 1, 2, gist.CustomerParams{})
+			return err
+		}},
+		{"ecommerce.orders.create", func() error {
+			_, err := client.Ecommerce.Orders.Create(ctx, 1, gist.OrderParams{})
+			return err
+		}},
+		{"ecommerce.orders.update", func() error {
+			_, err := client.Ecommerce.Orders.Update(ctx, 1, 10, gist.OrderParams{})
+			return err
+		}},
+		{"ecommerce.products.find", func() error { _, err := client.Ecommerce.Products.Find(ctx, 1, 3); return err }},
+		{"ecommerce.products.create", func() error {
+			_, err := client.Ecommerce.Products.Create(ctx, 1, gist.ProductParams{})
+			return err
+		}},
+		{"ecommerce.products.update", func() error {
+			_, err := client.Ecommerce.Products.Update(ctx, 1, 3, gist.ProductParams{})
+			return err
+		}},
+		{"ecommerce.variants.find", func() error { _, err := client.Ecommerce.Variants.Find(ctx, 1, 2, 3); return err }},
+		{"ecommerce.variants.create", func() error {
+			_, err := client.Ecommerce.Variants.Create(ctx, 1, 2, gist.VariantParams{})
+			return err
+		}},
+		{"ecommerce.variants.update", func() error {
+			_, err := client.Ecommerce.Variants.Update(ctx, 1, 2, 3, gist.VariantParams{})
+			return err
+		}},
+		{"ecommerce.categories.find", func() error {
+			_, err := client.Ecommerce.Categories.Find(ctx, 1, 2)
+			return err
+		}},
+		{"ecommerce.categories.create", func() error {
+			_, err := client.Ecommerce.Categories.Create(ctx, 1, gist.CategoryParams{})
+			return err
+		}},
+		{"ecommerce.categories.update", func() error {
+			_, err := client.Ecommerce.Categories.Update(ctx, 1, 2, gist.CategoryParams{})
+			return err
+		}},
+		{"ecommerce.carts.create", func() error {
+			_, err := client.Ecommerce.Carts.Create(ctx, 1, 2, gist.CartParams{})
+			return err
+		}},
+		{"ecommerce.carts.delete", func() error { _, err := client.Ecommerce.Carts.Delete(ctx, 1, 2); return err }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := server.Count()
+			err := tc.call()
+			var unprocessable *gist.UnprocessableEntityError
+			if !errors.As(err, &unprocessable) {
+				t.Fatalf("got %T: %v, want *gist.UnprocessableEntityError", err, err)
+			}
+			if unprocessable.Message != "Something went wrong." {
+				t.Fatalf("message=%q, want Something went wrong.", unprocessable.Message)
+			}
+			if unprocessable.Status != http.StatusOK {
+				t.Fatalf("status=%d, want 200", unprocessable.Status)
+			}
+			if server.Count() != before+1 {
+				t.Fatalf("requests=%d, want %d", server.Count(), before+1)
+			}
+		})
+	}
+}

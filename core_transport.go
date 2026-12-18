@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -189,13 +190,46 @@ func NewTransport(accessToken string, opts ...Option) (*Transport, error) {
 type readTimeoutConn struct {
 	net.Conn
 	readTimeout time.Duration
+	mu          sync.Mutex
+	armed       bool
+}
+
+// armReadTimeout starts the response read deadline once the request has been
+// written. net/http starts a background read as soon as a connection opens,
+// so setting the deadline in Read would cut slow uploads short.
+func (c *readTimeoutConn) armReadTimeout() {
+	if c.readTimeout <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.armed = true
+	_ = c.Conn.SetReadDeadline(time.Now().Add(c.readTimeout))
 }
 
 func (c *readTimeoutConn) Read(p []byte) (int, error) {
 	if c.readTimeout > 0 {
-		_ = c.SetReadDeadline(time.Now().Add(c.readTimeout))
+		c.mu.Lock()
+		if c.armed {
+			_ = c.Conn.SetReadDeadline(time.Now().Add(c.readTimeout))
+		}
+		c.mu.Unlock()
 	}
 	return c.Conn.Read(p)
+}
+
+func unwrapReadTimeoutConn(conn net.Conn) *readTimeoutConn {
+	for conn != nil {
+		if wrapped, ok := conn.(*readTimeoutConn); ok {
+			return wrapped
+		}
+		unwrapper, ok := conn.(interface{ NetConn() net.Conn })
+		if !ok {
+			return nil
+		}
+		conn = unwrapper.NetConn()
+	}
+	return nil
 }
 
 // BaseURL returns the normalized base URL without credentials.
@@ -369,6 +403,7 @@ func (t *Transport) newHTTPRequest(ctx context.Context, method, fullURL string, 
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}
+	var timeoutConn atomic.Pointer[readTimeoutConn]
 	trace := &httptrace.ClientTrace{
 		ConnectDone: func(_, _ string, err error) {
 			if err != nil {
@@ -381,7 +416,19 @@ func (t *Transport) newHTTPRequest(ctx context.Context, method, fullURL string, 
 				tracker.setTLSErr(err)
 			}
 		},
-		GotConn: func(_ httptrace.GotConnInfo) { tracker.setGotConn() },
+		GotConn: func(info httptrace.GotConnInfo) {
+			tracker.setGotConn()
+			if wrapped := unwrapReadTimeoutConn(info.Conn); wrapped != nil {
+				timeoutConn.Store(wrapped)
+			}
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				if wrapped := timeoutConn.Load(); wrapped != nil {
+					wrapped.armReadTimeout()
+				}
+			}
+		},
 	}
 	return request.WithContext(httptrace.WithClientTrace(request.Context(), trace)), nil
 }

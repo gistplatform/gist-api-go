@@ -1,0 +1,340 @@
+package gist_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"time"
+
+	gist "github.com/gistplatform/gist-api-go"
+)
+
+func exampleJSON(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, body)
+}
+
+func exampleClient(handler http.HandlerFunc) (*gist.Client, func()) {
+	server := httptest.NewServer(handler)
+	client, err := gist.NewClient("test-token", gist.WithBaseURL(server.URL), gist.WithMaxRetries(0))
+	if err != nil {
+		server.Close()
+		panic(err)
+	}
+	return client, server.Close
+}
+
+func examplePagedContactsHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Query().Get("page") {
+	case "":
+		exampleJSON(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"/contacts?page=2"}}`)
+	case "2":
+		exampleJSON(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{}}`)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func Example() {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/contacts":
+			exampleJSON(w, http.StatusCreated, `{"contact":{"id":42,"email":"ada@example.com"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/contacts":
+			exampleJSON(w, http.StatusOK, `{"contacts":[{"email":"ada@example.com"}],"pages":{}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}
+	client, closeServer := exampleClient(handler)
+	defer closeServer()
+	ctx := context.Background()
+
+	contact, err := client.Contacts.Create(ctx, gist.ContactParams{
+		Email: "ada@example.com",
+		Name:  "Ada Lovelace",
+	})
+	if err != nil {
+		panic(err)
+	}
+	id, err := contact["id"].(json.Number).Int64()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(id)
+
+	page, err := client.Contacts.List(ctx, gist.ContactListParams{PerPage: 50})
+	if err != nil {
+		panic(err)
+	}
+	for _, record := range page.Items {
+		fmt.Println(record["email"])
+	}
+	// Output:
+	// 42
+	// ada@example.com
+}
+
+func ExampleNewClient() {
+	client, err := gist.NewClient(
+		"Bearer your-token",
+		gist.WithBaseURL("https://api.getgist.com/"),
+		gist.WithOpenTimeout(5*time.Second),
+		gist.WithReadTimeout(30*time.Second),
+		gist.WithMaxRetries(2),
+	)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(client.BaseURL())
+	fmt.Println(client)
+	// Output:
+	// https://api.getgist.com
+	// gist.Client{base_url="https://api.getgist.com"}
+}
+
+func ExampleContacts_FindBy() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("email") != "ada@example.com" {
+			http.Error(w, "unexpected lookup", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"contact":{"id":42,"email":"ada@example.com"}}`)
+	})
+	defer closeServer()
+
+	contact, err := client.Contacts.FindBy(context.Background(), gist.ContactLookup{Email: "ada@example.com"})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(contact["id"], contact["email"])
+	// Output: 42 ada@example.com
+}
+
+func ExampleContacts_Create_extra() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		company, hasCompany := body["company_id"]
+		tags, hasTags := body["tags"].([]any)
+		if !hasCompany || company != nil || !hasTags || len(tags) != 0 {
+			http.Error(w, "expected explicit null company_id and empty tags", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusCreated, `{"contact":{"id":42}}`)
+	})
+	defer closeServer()
+
+	contact, err := client.Contacts.Create(context.Background(), gist.ContactParams{
+		ID:    42,
+		Extra: gist.Extra{"company_id": nil, "tags": []string{}},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(contact["id"])
+	// Output: 42
+}
+
+func ExampleStores_Update() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/ecommerce/stores/s1" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		name, hasName := body["name"].(string)
+		_, hasStatus := body["status"]
+		if !hasName || name != "" || !hasStatus || body["status"] != nil {
+			http.Error(w, "expected explicit empty name and null status", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ecommerce_store":{"store_id":"s1","name":""}}`)
+	})
+	defer closeServer()
+
+	empty := ""
+	store, err := client.Ecommerce.Stores.Update(context.Background(), "s1", gist.StoreParams{
+		Name:  &empty,
+		Extra: gist.Extra{"status": nil},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("%q\n", store["name"])
+	// Output: ""
+}
+
+func ExamplePage_NextPage() {
+	client, closeServer := exampleClient(examplePagedContactsHandler)
+	defer closeServer()
+	ctx := context.Background()
+
+	page, err := client.Contacts.List(ctx, gist.ContactListParams{PerPage: 1})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.Len(), page.HasNextPage(), page.At(0)["id"])
+
+	next, err := page.NextPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(next.Len(), next.Empty(), next.At(0)["id"])
+	// Output:
+	// 1 true 1
+	// 1 false 2
+}
+
+func ExamplePager_Next() {
+	client, closeServer := exampleClient(examplePagedContactsHandler)
+	defer closeServer()
+	ctx := context.Background()
+
+	page, err := client.Contacts.List(ctx, gist.ContactListParams{PerPage: 1})
+	if err != nil {
+		panic(err)
+	}
+	pager := page.Pager()
+	for {
+		record, err := pager.Next(ctx)
+		if err != nil {
+			panic(err)
+		}
+		if record == nil {
+			break
+		}
+		fmt.Println(record["id"])
+	}
+	// Output:
+	// 1
+	// 2
+}
+
+func ExampleConversations_Search() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/conversations/search" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		filter, ok := body["filter_query"].([]any)
+		if !ok || len(filter) != 0 {
+			http.Error(w, "expected empty filter_query array", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			exampleJSON(w, http.StatusOK, `{"conversations":[{"id":102}],"pages":{}}`)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"conversations":[{"id":101}],"pages":{"next":"/conversations/search?page=2"}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	page, err := client.Conversations.Search(ctx, nil, gist.ConversationSearchParams{PerPage: 50})
+	if err != nil {
+		panic(err)
+	}
+	next, err := page.NextPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.At(0)["id"], next.At(0)["id"])
+	// Output: 101 102
+}
+
+func ExampleAPIError_errorsAs() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-Id", "req-123")
+		exampleJSON(w, http.StatusNotFound, `{"errors":[{"code":"not_found","message":"Contact not found","field":"id"}]}`)
+	})
+	defer closeServer()
+
+	_, err := client.Contacts.Find(context.Background(), 42)
+	var notFound *gist.NotFoundError
+	if !errors.As(err, &notFound) {
+		panic(fmt.Sprintf("want NotFoundError, got %T", err))
+	}
+	var apiErr *gist.APIError
+	if !errors.As(err, &apiErr) {
+		panic(fmt.Sprintf("want APIError, got %T", err))
+	}
+	fmt.Printf("%d %v %s\n", apiErr.Status, apiErr.Code, apiErr.Message)
+	fmt.Println(apiErr.Headers["x-request-id"][0])
+	// Output:
+	// 404 not_found Contact not found
+	// req-123
+}
+
+func ExampleContacts_Find_unexpectedResponse() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		exampleJSON(w, http.StatusOK, `[1]`)
+	})
+	defer closeServer()
+
+	_, err := client.Contacts.Find(context.Background(), 5)
+	var apiErr *gist.APIError
+	if !errors.As(err, &apiErr) {
+		panic(fmt.Sprintf("want APIError, got %T", err))
+	}
+	fmt.Println(apiErr.Status, apiErr.Body, apiErr.Message)
+	// Output: 200 [1] Unexpected response body (HTTP 200)
+}
+
+func ExampleUnprocessableEntityError() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		exampleJSON(w, http.StatusOK, `{"errors":["Something went wrong. Please try again later."]}`)
+	})
+	defer closeServer()
+
+	_, err := client.Contacts.Create(context.Background(), gist.ContactParams{Email: "ada@example.com"})
+	unprocessable, ok := err.(*gist.UnprocessableEntityError)
+	if !ok {
+		panic(fmt.Sprintf("want UnprocessableEntityError, got %T", err))
+	}
+	fmt.Println(unprocessable.Status, unprocessable.Message)
+	// Output: 200 Something went wrong. Please try again later.
+}
+
+func ExampleAssets_Upload() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/assets" ||
+			!strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data; boundary=GistAPI-") ||
+			r.ContentLength <= 0 {
+			http.Error(w, "unexpected upload request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusCreated, `{"asset":{"url":"https://cdn.example/cover.png","content_type":"image/png","size":4}}`)
+	})
+	defer closeServer()
+
+	asset, err := client.Assets.Upload(context.Background(), strings.NewReader("data"), gist.UploadOptions{
+		Filename:    "cover.png",
+		ContentType: "image/png",
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(asset["url"], asset["content_type"])
+	// Output: https://cdn.example/cover.png image/png
+}

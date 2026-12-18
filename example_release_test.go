@@ -1,0 +1,178 @@
+package gist_test
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	gist "github.com/gistplatform/gist-api-go"
+)
+
+func TestReleaseMetadata(t *testing.T) {
+	const version = "1.0.0"
+	const releaseDate = "2026-12-19"
+	if gist.Version != version {
+		t.Fatalf("gist.Version = %q, want %q", gist.Version, version)
+	}
+	if os.Getenv("GITHUB_REF_TYPE") == "tag" {
+		want := "v" + version
+		if got := os.Getenv("GITHUB_REF_NAME"); got != want {
+			t.Fatalf("tag %q does not match gist.Version %q (want %q)", got, version, want)
+		}
+	}
+
+	changelogBytes, err := os.ReadFile("CHANGELOG.md")
+	if err != nil {
+		t.Fatalf("read CHANGELOG.md: %v", err)
+	}
+	changelog := string(changelogBytes)
+	lines := strings.Split(changelog, "\n")
+	datedHeading := regexp.MustCompile(`^## \d+\.\d+\.\d+ \(\d{4}-\d{2}-\d{2}\)$`)
+	foundHeading := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") && !datedHeading.MatchString(trimmed) {
+			t.Fatalf("CHANGELOG.md section is not dated as '## X.Y.Z (YYYY-MM-DD)': %q", trimmed)
+		}
+		if trimmed != "## "+version+" ("+releaseDate+")" {
+			continue
+		}
+		foundHeading = true
+		hasBody := false
+		for _, next := range lines[i+1:] {
+			if strings.HasPrefix(next, "## ") {
+				break
+			}
+			if strings.TrimSpace(next) != "" {
+				hasBody = true
+				break
+			}
+		}
+		if !hasBody {
+			t.Fatalf("CHANGELOG.md section %q is empty", trimmed)
+		}
+	}
+	if !foundHeading {
+		t.Fatalf("CHANGELOG.md is missing dated heading %q", "## "+version+" ("+releaseDate+")")
+	}
+	if count := strings.Count(changelog, "## "+version+" "); count != 1 {
+		t.Fatalf("CHANGELOG.md has %d sections for %s, want 1", count, version)
+	}
+
+	licenseBytes, err := os.ReadFile("LICENSE")
+	if err != nil {
+		t.Fatalf("read LICENSE: %v", err)
+	}
+	license := string(licenseBytes)
+	for _, want := range []string{
+		"MIT License",
+		"Copyright (c) 2022 Gist",
+		"Permission is hereby granted, free of charge",
+	} {
+		if !strings.Contains(license, want) {
+			t.Fatalf("LICENSE is missing %q", want)
+		}
+	}
+
+	readmeBytes, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	readme := string(readmeBytes)
+	for _, section := range []string{
+		"Installation", "Quick start", "Configuration", "Authentication",
+		"Contacts", "Conversations", "Events", "Tags", "Subscription types",
+		"Segments", "Forms", "Campaigns", "Teams", "Teammates", "Companies",
+		"Notes", "Pipelines and stages", "Deals", "Articles and collections",
+		"Assets", "News", "Ecommerce", "Workspace", "Pagination", "Errors",
+		"Retries", "Thread safety", "Supported Go versions", "Development",
+		"Releasing", "License",
+	} {
+		if !strings.Contains(readme, "\n## "+section+"\n") {
+			t.Errorf("README.md is missing section %q", section)
+		}
+	}
+	for _, want := range []string{
+		"go get github.com/gistplatform/gist-api-go@v1.0.0",
+		"client.Contacts", "client.Conversations", "client.Events", "client.Tags",
+		"client.SubscriptionTypes", "client.Segments", "client.Forms",
+		"client.Campaigns", "client.Teams", "client.Teammates", "client.Companies",
+		"client.CompanyProperties", "client.ContactNotes", "client.CompanyNotes",
+		"client.Pipelines", "client.Stages", "client.Deals", "client.Articles",
+		"client.Collections", "client.Assets", "client.NewsCenters",
+		"client.NewsItems", "client.Ecommerce",
+		"json.Number", "Extra", "CORE-038", "APIError", "raw response body",
+		"NextPage", "Pager", "page.All(ctx)", "Go 1.23",
+		"4uowcpnl", "GIST_API_KEY", "collections.update", "Articles.Search",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md is missing required documentation %q", want)
+		}
+	}
+	for _, forbidden := range []string{"/Volumes/", "/Users/", "local-docs", "docs/production", ".env"} {
+		if strings.Contains(readme, forbidden) {
+			t.Errorf("README.md contains private path or file reference %q", forbidden)
+		}
+	}
+
+	docBytes, err := os.ReadFile("doc.go")
+	if err != nil {
+		t.Fatalf("read doc.go: %v", err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(string(docBytes)), "// Package gist ") {
+		t.Fatal("doc.go must begin with a '// Package gist ' package comment")
+	}
+}
+
+func TestModuleUsesOnlyStandardLibrary(t *testing.T) {
+	data, err := os.ReadFile("go.mod")
+	if err != nil {
+		t.Fatalf("read go.mod: %v", err)
+	}
+	mod := string(data)
+	if !strings.Contains(mod, "module github.com/gistplatform/gist-api-go") {
+		t.Fatalf("go.mod has unexpected module path:\n%s", mod)
+	}
+	for _, line := range strings.Split(mod, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "module ") || strings.HasPrefix(trimmed, "go ") {
+			continue
+		}
+		t.Errorf("go.mod directive %q is not allowed; the SDK must use only the standard library", trimmed)
+	}
+}
+
+func TestCIWorkflow(t *testing.T) {
+	data, err := os.ReadFile(".github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read CI workflow: %v", err)
+	}
+	workflow := string(data)
+	for _, want := range []string{
+		"permissions:",
+		"contents: read",
+		"ubuntu-latest",
+		`"1.22.x"`, `"1.23.x"`, `"stable"`,
+		"gofmt", "go build ./...", "go vet ./...",
+		"go test -count=1 ./...", "go test -race -count=1 ./...",
+		"go run ./cmd/parity",
+		"golangci/golangci-lint-action@v8",
+		"v2.16.0",
+	} {
+		if !strings.Contains(workflow, want) {
+			t.Errorf("CI workflow is missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"contents: write", "git push", "git tag", "publish", "gh release",
+		"goreleaser", "docs/", "local-docs", "contract.md", "GIST_API_KEY",
+	} {
+		if strings.Contains(workflow, forbidden) {
+			t.Errorf("CI workflow must not contain %q", forbidden)
+		}
+	}
+}

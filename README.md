@@ -1,0 +1,917 @@
+# gist-api-go
+
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, news, file uploads and ecommerce.
+
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 130 public operations, and returns plain maps instead of model objects.
+
+## Installation
+
+```sh
+go get github.com/gistplatform/gist-api-go@v1.0.0
+```
+
+```go
+import gist "github.com/gistplatform/gist-api-go"
+```
+
+Requires Go 1.22 or later. There are no third-party runtime dependencies.
+
+## Quick start
+
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	gist "github.com/gistplatform/gist-api-go"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := gist.NewClient(os.Getenv("GIST_API_KEY"))
+	if err != nil {
+		panic(err)
+	}
+
+	contact, err := client.Contacts.Create(ctx, gist.ContactParams{
+		Email: "ada@example.com",
+		Name:  "Ada Lovelace",
+	})
+	if err != nil {
+		panic(err)
+	}
+	id, err := contact["id"].(json.Number).Int64()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(id) // 42
+
+	page, err := client.Contacts.List(ctx, gist.ContactListParams{PerPage: 50})
+	if err != nil {
+		panic(err)
+	}
+	for _, record := range page.Items {
+		fmt.Println(record["email"])
+	}
+}
+```
+
+Resource methods return plain `map[string]any` values with string keys: the API's JSON with its outer envelope removed only where the operation documents one. List methods return a `*gist.Page`; see [Pagination](#pagination). Every operation takes a `context.Context` first and returns a result and an `error`. `Client.String()` and `GoString()` show only the base URL, never the access token.
+
+The snippets below assume `client` is a `*gist.Client`, `ctx := context.Background()`, and this documentation helper is available (handle errors explicitly in production code):
+
+```go
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+```
+
+## Configuration
+
+`gist.NewClient(accessToken, opts...)` accepts:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `accessToken` | required | API key or OAuth access token. Surrounding whitespace is trimmed and one leading case-insensitive `Bearer` prefix is removed. The normalised token must be nonempty printable ASCII without spaces. It is never echoed in errors or formatting. |
+| `gist.WithBaseURL(url)` | `"https://api.getgist.com"` | Absolute `http` or `https` URL. Trailing slashes are stripped; an optional path prefix is preserved exactly once. Credentials, query strings, fragments and malformed URLs are rejected. Redirects are not followed, so a 3xx response becomes an `APIError`. |
+| `gist.WithOpenTimeout(value)` | `5s` | Connection open timeout. Accepts a `time.Duration` or a positive numeric number of seconds. |
+| `gist.WithReadTimeout(value)` | `30s` | Response read timeout. Accepts a `time.Duration` or a positive numeric number of seconds. |
+| `gist.WithMaxRetries(value)` | `2` | Extra attempts after the first attempt. Accepts a non-negative integer; set `0` to disable retries. |
+| `gist.WithPause(func(time.Duration))` | real sleep | Replaces retry sleeping, primarily for deterministic tests. |
+
+```go
+client, err := gist.NewClient(
+	os.Getenv("GIST_API_KEY"),
+	gist.WithBaseURL("https://api.getgist.com"),
+	gist.WithOpenTimeout(5*time.Second),
+	gist.WithReadTimeout(30*time.Second),
+	gist.WithMaxRetries(2),
+)
+```
+
+Invalid options return a `*gist.ArgumentError` locally before any request. `client.BaseURL()` returns the normalised base URL. Requests send exactly one `Authorization: Bearer <token>` header, `Accept: application/json`, and `User-Agent: gist-api-go/<Version> go/<runtime version>`. JSON bodies set `Content-Type: application/json`; bodyless `GET` and `DELETE` requests omit it. Tokens are never sent in query parameters. A lower-level `gist.Transport` with the same options is available through `gist.NewTransport` for raw `Request`, `GetLink` and `FollowLink` calls.
+
+## Values, JSON numbers and request inputs
+
+- **Maps and envelopes.** Results are directly indexable `map[string]any` values. Unknown response keys are preserved. Whole-body methods return the complete decoded object. An empty or whitespace-only 2xx response returns a nil map without error for object methods, and an empty page for list methods.
+- **Numbers use `json.Number`.** Every decoded number is a `json.Number`, preserving precision for identifiers beyond 2^53. Use `Int64()`, `Float64()` or `String()` to convert. Positional IDs and lookup fields accept strings or integers, including integral `json.Number` values returned by the SDK.
+- **IDs and paths.** Positional IDs are positional in parent-first order. They are required, non-blank after trimming, and must not be `.` or `..`; local validation fails with `*gist.ArgumentError` before any I/O. Each path segment is encoded independently, including `.` as `%2E`, `/` as `%2F` and space as `%20`. Query values use form encoding; nil query entries are dropped while `false` and `0` are preserved.
+- **Contexts.** Pass a `context.Context` first to every network operation. Cancellation and deadlines stop requests and retry waits. `errors.Is(err, context.Canceled)` and `errors.Is(err, context.DeadlineExceeded)` work through `ConnectionError`'s cause.
+- **Open input maps.** Write methods take typed input structs with an optional `Extra gist.Extra` (`map[string]any`). Merge order is `Extra` first, explicitly supplied typed fields next, then SDK-forced values. Typed fields override same-key `Extra` entries; forced fields win last. Nested maps and slices pass through literally, unknown keys are preserved, and caller inputs are never mutated.
+- **Omission versus explicit values.** Non-pointer typed string, integer and boolean fields omit their zero value (`""`, `0`, `false`). Pointer fields (`*string`, `*int`, `*int64`, `*bool`) are sent whenever non-nil, so point them at zero or empty values to send them explicitly. `any` fields send non-nil values including `0`, `""` and `false`. To send an explicit JSON `null`, an empty array where a typed slice would be omitted, or an explicit empty value on a non-pointer field, use `Extra`. For example, `gist.Extra{"company_id": nil}` detaches a contact from its company, and `[]string{}` clears a typed slice field:
+
+```go
+func ptr[T any](value T) *T { return &value }
+
+_, err := client.Contacts.Create(ctx, gist.ContactParams{
+	ID:    42,
+	Extra: gist.Extra{"company_id": nil, "tags": []string{}},
+})
+
+// Pointer fields send explicit empty strings; Extra can carry explicit null.
+empty := ""
+_, err = client.Ecommerce.Stores.Update(ctx, "store-1", gist.StoreParams{
+	Name:  &empty,
+	Extra: gist.Extra{"status": nil},
+})
+```
+
+## Authentication
+
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). API keys work on every endpoint.
+
+OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`*gist.AuthenticationError`).
+
+| Resource | OAuth token |
+| --- | --- |
+| `contacts` (except `batch_status`, `companies`, `add_company`, `remove_company`) | Yes |
+| `conversations` (including `search`) | Yes |
+| `events.list` | Yes |
+| `tags` | Yes |
+| `teams`, `teammates` | Yes |
+| `client.TokenInfo` | Yes, with any valid token |
+| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, assets, news, ecommerce | No: API key only |
+
+Read-only API keys allow GET requests and `conversations.search` (`POST /conversations/search`); any other write returns HTTP 403 `*gist.PermissionError`. The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
+
+## Contacts
+
+```go
+// List contacts (query params include page, per_page, order, order_by and the
+// contacts filters from the API reference)
+contacts := must(client.Contacts.List(ctx, gist.ContactListParams{PerPage: 50, Page: 1}))
+for _, contact := range contacts.Items {
+	fmt.Println(contact["email"])
+}
+
+// Find by id, email or user_id
+must(client.Contacts.Find(ctx, 42))
+must(client.Contacts.FindBy(ctx, gist.ContactLookup{Email: "ada@example.com"}))
+must(client.Contacts.FindBy(ctx, gist.ContactLookup{UserID: "user-123"}))
+
+// Create or update (upsert) by id, email or user_id
+must(client.Contacts.Create(ctx, gist.ContactParams{Email: "ada@example.com", Name: "Ada Lovelace"}))
+must(client.Contacts.Create(ctx, gist.ContactParams{ID: 42, Name: "Ada Byron"}))
+must(client.Contacts.Create(ctx, gist.ContactParams{UserID: "user-123", Email: "ada@example.com"}))
+
+// Delete by id, email or user_id
+// Deletions run in the background: Find can still return the contact for a few seconds.
+must(client.Contacts.Delete(ctx, 42))
+must(client.Contacts.DeleteBy(ctx, gist.ContactLookup{Email: "ada@example.com"}))
+must(client.Contacts.DeleteBy(ctx, gist.ContactLookup{UserID: "user-123"}))
+
+// Batch import and check its status
+batch := must(client.Contacts.BatchCreate(ctx, []gist.ContactParams{
+	{Email: "ada@example.com"},
+	{Email: "grace@example.com"},
+}))
+must(client.Contacts.BatchStatus(ctx, batch["batch_id"]))
+```
+
+`Contacts.FindBy` and `Contacts.DeleteBy` require exactly one non-blank `Email` or `UserID`; zero, both or a blank value returns `*gist.ArgumentError` before any request. `Contacts.Create` upserts by `id`, then `user_id`, then `email`; an email-only contact creates a lead while a `user_id` creates a user. `Contacts.BatchCreate` requires a non-nil slice or array of contacts (a non-array returns `*gist.ArgumentError` before I/O) and accepts `ContactParams` items, whose `MarshalJSON` applies the same `Extra` and typed-field rules. The server queues the import and returns `batch_id`. `Contacts.BatchStatus` returns the whole body unchanged, including import `errors`, because it has no expected marker.
+
+`Contacts.List` with `Email` or `UserID` falls into the server's single-contact branch and produces an empty page because there is no `contacts` array; use `Contacts.FindBy` instead.
+
+Companies a contact belongs to:
+
+```go
+// List the companies a contact belongs to
+must(client.Contacts.Companies(ctx, 42))
+// Add a company by id or external_id
+must(client.Contacts.AddCompany(ctx, 42, gist.ContactCompanyParams{ID: 7}))
+must(client.Contacts.AddCompany(ctx, 42, gist.ContactCompanyParams{ExternalID: "acme-1"}))
+// Remove a company from a contact
+must(client.Contacts.RemoveCompany(ctx, 42, 7))
+```
+
+`ContactParams.CompanyID` set to explicit JSON `null` detaches the contact from its company (`gist.Extra{"company_id": nil}`); `company_id` and `company_external_id` are mutually exclusive server-side.
+
+## Conversations
+
+```go
+// List conversations (status, order, order_by, page, per_page,
+// updated_since, created_since, starting_after)
+must(client.Conversations.List(ctx, gist.ConversationListParams{Status: "open", PerPage: 20, Page: 1}))
+must(client.Conversations.List(ctx, gist.ConversationListParams{Order: "asc", OrderBy: "updated_at", UpdatedSince: 1_700_000_000}))
+must(client.Conversations.List(ctx, gist.ConversationListParams{StartingAfter: "opaque-cursor"}))
+
+// Find, create and delete
+id := 101
+must(client.Conversations.Find(ctx, id))
+must(client.Conversations.Create(ctx, gist.ConversationParams{
+	From: map[string]any{"email": "ada@example.com"},
+	Body: "Hello",
+}))
+must(client.Conversations.Delete(ctx, id))
+
+// Close, snooze and reopen a conversation
+must(client.Conversations.Update(ctx, id, gist.ConversationParams{State: "closed", TeammateID: 9}))
+must(client.Conversations.Update(ctx, id, gist.ConversationParams{State: "snoozed", SnoozeUntil: 1_800_000_000, TeammateID: 9}))
+must(client.Conversations.Update(ctx, id, gist.ConversationParams{State: "open", TeammateID: 9}))
+
+// Messages and replies (message_type "reply" or "note")
+must(client.Conversations.Messages(ctx, id, gist.ConversationMessagesParams{PerPage: 50}))
+must(client.Conversations.Messages(ctx, id, gist.ConversationMessagesParams{WithNotes: true}))
+must(client.Conversations.Reply(ctx, id, gist.ConversationParams{
+	MessageType: "reply",
+	From:        map[string]any{"type": "teammate", "teammate_id": 9},
+	Body:        "Hi Ada!",
+}))
+must(client.Conversations.Reply(ctx, id, gist.ConversationParams{
+	MessageType: "note",
+	From:        map[string]any{"type": "teammate", "teammate_id": 9},
+	Body:        "Follow up next week",
+}))
+
+// Assignment and priority
+must(client.Conversations.Assign(ctx, id, gist.ConversationParams{TeammateID: 9, AssigneeID: 9, AssigneeType: "teammate"}))
+must(client.Conversations.Unassign(ctx, id, gist.ConversationParams{TeammateID: 9}))
+must(client.Conversations.Prioritize(ctx, id, gist.ConversationParams{TeammateID: 9, Priority: "priority"}))
+
+// Conversation counts
+must(client.Conversations.Counts(ctx))
+must(client.Conversations.TeamCounts(ctx))
+must(client.Conversations.TeammateCounts(ctx))
+
+// Tag and untag a message
+must(client.Conversations.Tag(ctx, id, gist.ConversationParams{MessageID: 500, Tags: "vip, trial"}))
+// Conversation tags are separate from contact tags: take tag_id from the
+// conversation's "tags", not from Tags.List.
+must(client.Conversations.Untag(ctx, id, gist.ConversationParams{MessageID: 500, TagID: 12}))
+```
+
+Use literal map key `"from"` for sender and actor maps; there is no reserved-key alias in Go. `Conversations.Unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's input. `Conversations.Untag` sends a `DELETE` with a JSON body and `Content-Type: application/json`. `Conversations.Update` accepts `State`, `Status`, `SnoozeUntil`, `Title`, `CustomProperties`, `TeammateID`, `Email`, `Type` and `Extra`; include an actor teammate or bot when changing state. `Conversations.Search` is the only write-shaped operation allowed for read-only API keys.
+
+### Search
+
+```go
+filters := []map[string]any{
+	{"criteria": []map[string]any{{"key": "state", "operator": "=", "value": "open"}}},
+}
+results := must(client.Conversations.Search(ctx, filters, gist.ConversationSearchParams{PerPage: 50}))
+fmt.Println(results.At(0)["id"])
+if results.HasNextPage() {
+	following := must(results.NextPage(ctx))
+	fmt.Println(following.At(0)["id"])
+}
+```
+
+`Conversations.Search(ctx, filterQuery, params...)` sends `POST /conversations/search`. The JSON body always contains `filter_query`; a nil `filterQuery` becomes `[]`. List options (`Page`, `PerPage`, `Order`, `OrderBy`, `Sort`, `Status`, `UpdatedSince`, `CreatedSince`, `StartingAfter`, `Extra`) go in the query string. `NextPage` and `Pager` re-POST the exact original body to the link's path and query; they never switch to GET. Foreign link hosts are ignored and resolved against the configured `base_url`, so the token never goes to the link host. POST search is not retried after a 503.
+
+The first argument is `filterQuery`; see the API reference for [`filter_query`](https://developers.getgist.com/api/#search-conversations).
+
+## Events
+
+```go
+// List events; event_type "all" includes built-in events, otherwise custom only.
+must(client.Events.List(ctx, gist.EventListParams{EventType: "all", PerPage: 50}))
+
+// Track an event
+must(client.Events.Track(ctx, gist.EventParams{
+	EventName:  "Clicked Signup Button",
+	Email:      "ada@example.com",
+	Properties: map[string]any{"plan": "pro"},
+}))
+```
+
+`EventParams.OccurredAt` is a `*int64` so a present zero timestamp is distinguished from omission. `events.track` and `events.list` are API key/OAuth scoped as shown in [Authentication](#authentication); `events.track` is API key only.
+
+## Tags
+
+```go
+// List, create and rename tags
+must(client.Tags.List(ctx, gist.TagListParams{PerPage: 50}))
+tag := must(client.Tags.Create(ctx, gist.TagParams{Name: "VIP"}))
+must(client.Tags.Update(ctx, tag["id"], gist.TagParams{Name: "VIP customers"}))
+
+// Tag contacts (creates the tag if needed); pass ID to use an existing tag
+must(client.Tags.TagContacts(ctx, gist.TagContactsParams{
+	Name:     "VIP",
+	Contacts: []map[string]any{{"email": "ada@example.com"}},
+}))
+must(client.Tags.TagContacts(ctx, gist.TagContactsParams{
+	ID:       727,
+	Name:     "VIP",
+	Contacts: []map[string]any{{"id": 42}, {"user_id": "user-123"}},
+}))
+
+// Remove a tag from contacts
+must(client.Tags.UntagContacts(ctx, gist.TagContactsParams{
+	Name:     "VIP",
+	Contacts: []map[string]any{{"email": "ada@example.com"}},
+}))
+must(client.Tags.UntagContacts(ctx, gist.TagContactsParams{
+	ID:       727,
+	Name:     "VIP",
+	Contacts: []map[string]any{{"id": 42}},
+}))
+
+// Delete a tag
+must(client.Tags.Delete(ctx, tag["id"]))
+```
+
+`Tags.Create` sends only the validated `Name`. `Tags.Update` sends POST with the positional `id` and `name` forced. `Tags.TagContacts` and `Tags.UntagContacts` require a non-blank `Name`, a non-empty `Contacts` array of map/object values, and an optional `ID` that is omitted when nil; `untag_contacts` forces `"untag": true` on new string-keyed copies without mutating caller inputs. Tags list metadata is read from `page` when `pages` is absent.
+
+## Subscription types
+
+```go
+must(client.SubscriptionTypes.List(ctx))
+must(client.SubscriptionTypes.Find(ctx, 43))
+
+// Subscribe or unsubscribe a contact by email, user_id or contact_id
+must(client.SubscriptionTypes.Subscribe(ctx, 43, gist.SubscriptionTypeParams{Email: "ada@example.com"}))
+must(client.SubscriptionTypes.Subscribe(ctx, 43, gist.SubscriptionTypeParams{UserID: "user-123"}))
+must(client.SubscriptionTypes.Subscribe(ctx, 43, gist.SubscriptionTypeParams{ContactID: 42}))
+must(client.SubscriptionTypes.Unsubscribe(ctx, 43, gist.SubscriptionTypeParams{Email: "ada@example.com"}))
+```
+
+`SubscriptionTypes.Subscribe` forces `subscribed_status: true` and `Unsubscribe` forces `subscribed_status: false`. Both return the whole response body; they have no expected marker, so HTTP 200 bodies with `errors` are returned unchanged. These operations and `List`/`Find` are API key only. The list endpoint is not paginated and returns empty `Pages`.
+
+## Segments
+
+```go
+must(client.Segments.List(ctx, gist.SegmentListParams{Page: 1, PerPage: 20, IncludeCount: true}))
+must(client.Segments.Find(ctx, 7, gist.SegmentFindParams{IncludeCount: true}))
+```
+
+`IncludeCount` is an `any` query field: nil is omitted, while `false` and `0` are preserved. Segments are API key only.
+
+## Forms
+
+```go
+must(client.Forms.List(ctx, gist.FormListParams{Page: 1, PerPage: 20}))
+must(client.Forms.Find(ctx, 42161287))
+must(client.Forms.Submissions(ctx, 42161287, gist.FormSubmissionListParams{
+	Page:              1,
+	PerPage:           50,
+	SubscriptionState: "active",
+}))
+must(client.Forms.Subscribe(ctx, 42161287, gist.FormSubscribeParams{
+	Fields: map[string]any{"name": "Ada", "email": "ada@example.com"},
+}))
+```
+
+`Forms.Find` sends GET `/forms?form_id=:id`. `Forms.Subscribe` accepts `Fields` and returns the flat acknowledgement or redirect object including `confirmation_pending`; it has no expected marker, so HTTP 200 error bodies are returned unchanged. `FormSubscribeParams.SubmittedAt` is a `*int64` pointer. Forms operations are API key only.
+
+## Campaigns
+
+```go
+must(client.Campaigns.List(ctx, gist.CampaignListParams{Page: 1, PerPage: 20}))
+must(client.Campaigns.Find(ctx, 39))
+must(client.Campaigns.Subscribe(ctx, 39, gist.CampaignParams{Email: "ada@example.com"}))
+must(client.Campaigns.Subscribe(ctx, 39, gist.CampaignParams{UserID: "user-123"}))
+must(client.Campaigns.Unsubscribe(ctx, 3, gist.CampaignParams{Email: "jane@example.com"}))
+```
+
+`Campaigns.Subscribe` forces the positional `id`; `Campaigns.Unsubscribe` forces `id` and `unsubscribed: true`. Both return the whole response body including the `campaign` wrapper. `CampaignParams.StartingEmailIndex` is a `*int` pointer. Campaigns are API key only.
+
+## Teams
+
+```go
+must(client.Teams.List(ctx))
+must(client.Teams.Find(ctx, 814865))
+```
+
+Teams are not paginated: the `Page` has `Pages == map[string]any{}` and `HasNextPage()` is false. OAuth tokens with `read_teams` and API keys can read teams.
+
+## Teammates
+
+```go
+must(client.Teammates.List(ctx))
+must(client.Teammates.Find(ctx, 9539))
+must(client.Teammates.FindBy(ctx, gist.TeammateLookup{Email: "agent@example.com"}))
+```
+
+When no active teammate matches, `Teammates.Find` and `Teammates.FindBy` currently return HTTP 500 (`*gist.ServerError`) because the API answers 500 instead of 404 (known server defect #111) until the API is fixed. The client maps the actual status: a 404 returns `*gist.NotFoundError`, while the current 500 returns `*gist.ServerError`; there is no blanket exemption for teammate errors. `TeammateLookup.Email` is validated locally as non-blank. Teams and teammates are not paginated; both are readable with OAuth `read_teammates`.
+
+## Companies
+
+```go
+// List companies (external_id and domain aren't filters: use FindBy)
+must(client.Companies.List(ctx, gist.CompanyListParams{Page: 1, PerPage: 20}))
+
+// Find by id, external_id or domain
+must(client.Companies.Find(ctx, 7))
+must(client.Companies.FindBy(ctx, gist.CompanyLookup{ExternalID: "acme-1"}))
+must(client.Companies.FindBy(ctx, gist.CompanyLookup{Domain: "acme.com"}))
+
+// Create or update: matches an existing company by external_id, then domain
+must(client.Companies.Create(ctx, gist.CompanyParams{
+	ExternalID: "acme-1",
+	Name:       "Acme",
+	Domain:     "acme.com",
+}))
+
+// Update and delete
+must(client.Companies.Update(ctx, 7, gist.CompanyParams{Name: "Acme Inc"}))
+must(client.Companies.Delete(ctx, 7))
+
+// List a company's contacts
+must(client.Companies.Contacts(ctx, 7))
+
+// Company properties (custom fields)
+must(client.CompanyProperties.List(ctx))
+must(client.CompanyProperties.Create(ctx, gist.CompanyPropertyParams{
+	Name:        "Monthly Spend",
+	DataType:    "number",
+	Description: "MRR in USD",
+}))
+```
+
+`Companies.List` rejects `external_id` and `domain` locally with `*gist.ArgumentError` pointing to `Companies.FindBy`; `Companies.FindBy` requires exactly one non-blank `ExternalID` or `Domain`. `Companies.Create` upserts by `external_id` then normalised domain and returns the unwrapped company; conflicting identifiers return plain `*gist.APIError` with status 409. `Companies.Delete` returns the pre-delete company. `CompanyParams` uses non-pointer strings for profile fields and pointer-like `any` fields for nullable numeric or boolean fields; use `Extra` for explicit JSON `null` or empty strings. Company properties are not paginated. Company operations are API key only.
+
+## Notes
+
+```go
+// Notes on a contact
+must(client.ContactNotes.List(ctx, 42))
+
+// Create a note; AuthorID is a teammate id
+must(client.ContactNotes.Create(ctx, 42, gist.NoteParams{Content: "Called about renewal", AuthorID: 9}))
+
+// Find, update and delete a note
+must(client.ContactNotes.Find(ctx, 42, 5))
+must(client.ContactNotes.Update(ctx, 42, 5, gist.NoteParams{Content: "Updated note"}))
+must(client.ContactNotes.Delete(ctx, 42, 5))
+```
+
+`client.CompanyNotes` takes a company ID the same way:
+
+```go
+must(client.CompanyNotes.List(ctx, 7))
+must(client.CompanyNotes.Create(ctx, 7, gist.NoteParams{Content: "Renewal is next month", AuthorID: 9}))
+must(client.CompanyNotes.Find(ctx, 7, 3))
+must(client.CompanyNotes.Update(ctx, 7, 3, gist.NoteParams{Content: "Renewal moved"}))
+must(client.CompanyNotes.Delete(ctx, 7, 3))
+```
+
+Parent IDs are positional and parent-first; local validation errors name the parent (`contact_id` or `company_id`) before the note `id`. Notes are API key only.
+
+## Pipelines and stages
+
+```go
+// Pipelines
+must(client.Pipelines.List(ctx))
+must(client.Pipelines.Find(ctx, 3))
+must(client.Pipelines.Create(ctx, gist.PipelineParams{
+	Name: "Sales",
+	Stages: []map[string]any{
+		{"name": "Lead", "probability": 10},
+		{"name": "Won", "probability": 100},
+	},
+}))
+must(client.Pipelines.Update(ctx, 3, gist.PipelineParams{Name: "Sales"}))
+// Deleting the default pipeline returns UnprocessableEntityError; a pipeline
+// with deals returns plain APIError with status 409.
+must(client.Pipelines.Delete(ctx, 3))
+
+// Stages belong to a pipeline
+must(client.Stages.List(ctx, 3))
+must(client.Stages.Find(ctx, 3, 11))
+must(client.Stages.Create(ctx, 3, gist.StageParams{Name: "Demo", Probability: 50}))
+must(client.Stages.Update(ctx, 3, 11, gist.StageParams{Name: "Demo booked"}))
+must(client.Stages.Delete(ctx, 3, 11))
+```
+
+Pipelines and stages are not paginated; list pages have empty metadata. A pipeline with deals returns plain `*gist.APIError` with status 409 and code `not_empty`; deleting the default pipeline or changing won/lost stage fields returns `*gist.UnprocessableEntityError`. `StageParams.Probability` and `Position` are `any` fields so zero/empty numeric values can be sent when desired. These operations are API key only.
+
+## Deals
+
+```go
+// List deals (external_id isn't a filter: use FindBy)
+must(client.Deals.List(ctx, gist.DealListParams{PipelineID: 3, Status: "open"}))
+
+// Find by id or external_id
+must(client.Deals.Find(ctx, 21))
+must(client.Deals.FindBy(ctx, gist.DealLookup{ExternalID: "crm-21"}))
+
+// Create or update: matches an existing deal by external_id
+must(client.Deals.Create(ctx, gist.DealParams{
+	ExternalID: "crm-21",
+	Name:       "Acme renewal",
+	StageID:    11,
+	Amount:     4990,
+}))
+
+// Update and delete
+must(client.Deals.Update(ctx, 21, gist.DealParams{Amount: 5000}))
+must(client.Deals.Delete(ctx, 21))
+```
+
+`Deals.List` rejects `external_id` locally with `*gist.ArgumentError` pointing to `Deals.FindBy`; `Deals.FindBy` requires a non-blank `ExternalID`. A new deal requires `Name` and `StageID`; `Amount` defaults to `0`. Updating `ContactIDs` replaces the deal's linked contacts, and `CustomProperties` merges with explicit `null` deleting keys. `DealParams.CloseAt` is `any` and accepts Unix seconds or `nil` omission; use `Extra` for explicit JSON `null`. Deals are API key only.
+
+## Articles and collections
+
+```go
+// IDs are the slug_id from the API responses
+must(client.Articles.List(ctx, gist.ArticleListParams{Status: "published"}))
+must(client.Articles.Find(ctx, "how-to-reset"))
+must(client.Articles.Search(ctx, gist.ArticleSearchParams{SearchText: "refund"}))
+must(client.Articles.Settings(ctx))
+
+// Create, update and delete articles; ParentID is a collection's slug_id
+must(client.Articles.Create(ctx, gist.ArticleParams{
+	ParentID: ptr("2"),
+	Translations: map[string]any{
+		"en": map[string]any{
+			"title":       "Refunds",
+			"description": "How refunds work",
+			"html_text":   "<p>…</p>",
+			"status":      "draft",
+			"author_id":   9,
+		},
+	},
+}))
+must(client.Articles.Update(ctx, "how-to-reset", gist.ArticleParams{
+	Translations: map[string]any{
+		"en": map[string]any{
+			"title":     "Refund policy",
+			"html_text": "<p>…</p>",
+			"status":    "published",
+			"author_id": 9,
+		},
+	},
+}))
+must(client.Articles.Delete(ctx, "how-to-reset")) // removes every translation; returns {"message": ...}
+
+// Collections
+must(client.Collections.List(ctx))
+must(client.Collections.Find(ctx, "getting-started"))
+must(client.Collections.Create(ctx, gist.CollectionParams{
+	Translations: map[string]any{
+		"en": map[string]any{
+			"name":        "Billing",
+			"description": "Billing help",
+			"icon":        "credit-card",
+		},
+	},
+	ParentCollectionID: ptr("getting-started"),
+}))
+// Collections.Update currently returns HTTP 500 from the API (fixed server-side separately).
+must(client.Collections.Update(ctx, "getting-started", gist.CollectionParams{
+	Translations: map[string]any{
+		"en": map[string]any{
+			"name":        "Getting started",
+			"description": "Start here",
+			"icon":        "book",
+		},
+	},
+}))
+must(client.Collections.Delete(ctx, "getting-started")) // returns {"message": ...}
+```
+
+Until the API is fixed:
+
+- `Articles.List` without `Status` returns only drafts; pass `Status: "published"` for published articles.
+- `Articles.List` with `CollectionID` returns `*gist.ServerError` (HTTP 500).
+- The page links of `Articles.Search` drop `search_text` and other unlisted filters, so `NextPage` and `Pager` return unfiltered results. To work around this, pass `Page` explicitly on each `Articles.Search` call with the original `SearchText`:
+
+```go
+for pageNumber := 1; ; pageNumber++ {
+	page := must(client.Articles.Search(ctx, gist.ArticleSearchParams{
+		SearchText: "refund",
+		Page:       pageNumber,
+	}))
+	for _, article := range page.Items {
+		fmt.Println(article["slug_id"])
+	}
+	if !page.HasNextPage() {
+		break
+	}
+}
+```
+
+- `Collections.Update` currently returns HTTP 500 on `PATCH /collections/:id` (external-api #97); the smoke command skips it until fixed.
+
+Article and collection IDs are `slug_id` strings; `ArticleParams.ParentID` and `SecondaryIDs` and `CollectionParams.ParentCollectionID` are collection IDs. Article translations require `title`, `html_text` and `author_id` and default to `status: "draft"`; collection translations are locale maps with `name`, `description` and `icon`. `Articles.Search` uses `GET /articles/search` with `Language` (not `locale`) and returns only published articles. Deleting an article or collection returns the whole `{"message": ...}` body. Create/update validation failures sometimes arrive as HTTP 200 with `errors` and return `*gist.UnprocessableEntityError` retaining status 200. `ArticleParams.ParentID` and `CollectionParams.ParentCollectionID` are `*string` pointers; explicit `null` or empty values can be carried through `Extra`. Content resources are API key only.
+
+## Assets
+
+```go
+// Upload a file by path; the result has url, content_type and size
+must(client.Assets.Upload(ctx, "cover.png"))
+
+// Or pass a readable binary stream and ContentType
+file := must(os.Open("cover.png"))
+defer file.Close()
+must(client.Assets.Upload(ctx, file, gist.UploadOptions{ContentType: "image/png"}))
+```
+
+`Assets.Upload(ctx, file, opts...)` accepts a path string or any `io.Reader` (for example `*os.File` or `*bytes.Reader`). `UploadOptions` controls optional `Filename` and `ContentType`. A path is read once in binary mode and closed by the SDK; a caller-provided stream is read once to the end and left open. The default filename is the path basename (or the basename of a stream's `Name`/`Path` when available), falling back to `upload`; the default content type is `application/octet-stream`. Multipart headers sanitise CR/LF, quotes (`%22`) and backslashes (`%5C`). The body is buffered once with an exact `Content-Length` and a single part named `file`. The API accepts JPEG, PNG, GIF and WebP files up to 5 MB and sniffs content; an oversized file returns HTTP 413 as plain `*gist.APIError`. Uploads are POSTs and are not retried after a 503 or read timeout. Assets are API key only.
+
+## News
+
+```go
+// News centers
+must(client.NewsCenters.List(ctx))
+must(client.NewsCenters.Find(ctx, 1))
+
+// News items in a news center
+must(client.NewsItems.List(ctx, 1, gist.NewsItemListParams{Status: "live"}))
+must(client.NewsItems.Find(ctx, 1, 4))
+// CoverImageURL can be an Assets.Upload URL
+must(client.NewsItems.Create(ctx, 1, gist.NewsItemParams{
+	AuthorID: 9,
+	Status:   ptr("draft"),
+	Translations: map[string]any{
+		"en": map[string]any{"title": "New reports", "content": "<p>…</p>"},
+	},
+}))
+must(client.NewsItems.Update(ctx, 1, 4, gist.NewsItemParams{
+	Translations: map[string]any{"en": map[string]any{"title": "Updated reports"}},
+}))
+must(client.NewsItems.Delete(ctx, 1, 4))
+```
+
+`NewsItemParams` uses pointers for optional string and boolean fields (`Status`, `CoverImageURL`, `IsPinned`, `SendAsPost`, `ReactionsEnabled`, `DeliverSilently`) so `ptr(false)` or `ptr("")` is sent explicitly, and `any` fields for timestamps (`ScheduledAt`, `ExpirationAt`, `PublishedAt`). `Labels` is a string slice; a non-nil empty slice sends `[]` to clear labels. Use `Extra` for explicit JSON `null`. News centers are not paginated. News item statuses are server-validated (`draft`, `scheduled`, `live`, `paused`, `expired`); deletes return the whole `{"message": ...}` body. News operations are API key only.
+
+## Ecommerce
+
+```go
+// client.Ecommerce groups the ecommerce resources. Stores are identified by the
+// store_id the API returns; customers, products, variants, categories and orders
+// by the ids you send when you create them. Only stores can be listed, and only
+// carts can be deleted.
+store := must(client.Ecommerce.Stores.Create(ctx, gist.StoreParams{
+	Name:         ptr("Acme Store"),
+	Domain:       ptr("https://shop.acme.com"),
+	CurrencyCode: ptr("USD"),
+}))
+storeID := store["store_id"]
+must(client.Ecommerce.Stores.List(ctx))
+must(client.Ecommerce.Stores.Find(ctx, storeID))
+must(client.Ecommerce.Stores.Update(ctx, storeID, gist.StoreParams{Name: ptr("Acme")}))
+
+must(client.Ecommerce.Customers.Create(ctx, storeID, gist.CustomerParams{
+	CustomerID:   ptr("c1"),
+	EmailAddress: ptr("ada@example.com"),
+	FirstName:    ptr("Ada"),
+}))
+must(client.Ecommerce.Customers.Find(ctx, storeID, "c1"))
+must(client.Ecommerce.Customers.Update(ctx, storeID, "c1", gist.CustomerParams{LastName: ptr("Lovelace")}))
+
+must(client.Ecommerce.Categories.Create(ctx, storeID, gist.CategoryParams{
+	CategoryID: ptr("cat1"),
+	Name:       ptr("Widgets"),
+}))
+must(client.Ecommerce.Categories.Find(ctx, storeID, "cat1"))
+must(client.Ecommerce.Categories.Update(ctx, storeID, "cat1", gist.CategoryParams{Name: ptr("Widgets and gadgets")}))
+
+must(client.Ecommerce.Products.Create(ctx, storeID, gist.ProductParams{
+	ProductID: ptr("p1"),
+	Title:     ptr("Widget"),
+	Price:     1000,
+}))
+must(client.Ecommerce.Products.Find(ctx, storeID, "p1"))
+must(client.Ecommerce.Products.Update(ctx, storeID, "p1", gist.ProductParams{Price: 1200}))
+
+must(client.Ecommerce.Variants.Create(ctx, storeID, "p1", gist.VariantParams{
+	ProductVariantID: ptr("v1"),
+	Title:            ptr("Large widget"),
+	Price:            1200,
+}))
+must(client.Ecommerce.Variants.Find(ctx, storeID, "p1", "v1"))
+must(client.Ecommerce.Variants.Update(ctx, storeID, "p1", "v1", gist.VariantParams{Price: 1300}))
+
+lineItems := []map[string]any{
+	{"product_id": "p1", "product_variant_id": "v1", "quantity": 1, "price": 1200},
+}
+
+// Create or replace the customer's active cart, then remove it
+must(client.Ecommerce.Carts.Create(ctx, storeID, "c1", gist.CartParams{
+	CurrencyCode: ptr("USD"),
+	OrderTotal:   1200,
+	LineItems:    lineItems,
+	CheckoutURL:  ptr("https://shop.acme.com/cart"),
+}))
+must(client.Ecommerce.Carts.Delete(ctx, storeID, "c1"))
+
+// Orders need ProcessedAt; updates must send LineItems too
+must(client.Ecommerce.Orders.Create(ctx, storeID, gist.OrderParams{
+	OrderID:         ptr("o1"),
+	CustomerID:      ptr("c1"),
+	CurrencyCode:    ptr("USD"),
+	OrderTotal:      1200,
+	FinancialStatus: ptr("pending"),
+	ProcessedAt:     ptr("2026-12-18T10:00:00"),
+	LineItems:       lineItems,
+}))
+must(client.Ecommerce.Orders.Update(ctx, storeID, "o1", gist.OrderParams{
+	FinancialStatus: ptr("paid"),
+	LineItems:       lineItems,
+}))
+```
+
+`client.Ecommerce` is a namespace with seven resource readers (`Stores`, `Customers`, `Orders`, `Products`, `Variants`, `Categories`, `Carts`). Only `Ecommerce.Stores.List` is a list method and its page metadata is empty; only carts can be deleted, at `DELETE /ecommerce/stores/:store_id/customers/:customer_id/cart`. Order updates must include `LineItems` too. Ecommerce parameter structs use `*string`, `*int` and `*bool` fields to distinguish omission from explicit empty, zero or false values; `Price`, totals and timestamps are `any` fields, and `Extra` sends additional keys or explicit `null`. Ecommerce operations are API key only.
+
+## Workspace
+
+```go
+info := must(client.TokenInfo(ctx))
+fmt.Println(info["workspace_id"])
+// => abcd1234
+// Full response: {"workspace_id": "abcd1234", "token_type": "api_key", "expires_in": 0}
+```
+
+The workspace comes from the authenticated credential; there is no public workspace ID or secret parameter. Any valid token, including OAuth tokens and read-only API keys, can call `TokenInfo`. The operation calls `GET /token/info` and returns the whole body. The expected marker is `workspace_id`; a 2xx body with `errors` but no `workspace_id` returns `*gist.UnprocessableEntityError` with the actual status.
+
+## Pagination
+
+List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds a snapshot of the records array; `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}`) produces an empty page.
+
+A page supports local access without I/O: `Len()`, `Empty()`, `At(index)`, `Records()` (a slice copy), `Items`, `Pages`, `HasNextPage()`, explicit `NextPage(ctx)`, and lazy pagers `Pager().Next(ctx)` (Go 1.22+) and `Page.All(ctx)`/`Pager().All(ctx)` (Go 1.23+).
+
+- Ordinary reads, indexing and metadata access never perform network I/O.
+- `NextPage(ctx)` returns `nil, nil` when there is no non-empty string `next` link; otherwise it fetches exactly one successor page and returns a new `*Page`.
+- `Pager().Next(ctx)` starts with the current page's records, lazily fetches later pages as it advances, returns `nil, nil` at the end, and after a page-fetch error returns that error once and then stops.
+- On Go 1.23 and later, `page.All(ctx)` and `page.Pager().All(ctx)` return `iter.Seq2[map[string]any, error]`. Each record is yielded with a nil error; a page-fetch error is yielded once and then iteration stops. Stopping iteration early does not prefetch.
+- Both lazy paths stop when there is no next link or when a next link repeats a link already fetched.
+- Links accept relative links and absolute `http`/`https` links. Unparseable or unsupported links (for example `mailto:`, opaque schemes or malformed authorities) return `*gist.Error` before any request. Only the link's path and query are used on the configured `base_url`; the link's host, userinfo and scheme are ignored, so a token is never sent to a foreign host. The configured base path prefix is preserved exactly once. `NextPage` and paging use the same retry, error, marker and parsing rules as direct calls; list page fetches expect the records key, so an HTTP 200 `errors` body returns `*gist.UnprocessableEntityError`.
+
+Go 1.22-compatible paging (also works on later versions):
+
+```go
+page := must(client.Contacts.List(ctx, gist.ContactListParams{PerPage: 1}))
+fmt.Println(page.Len(), page.HasNextPage())
+if next := must(page.NextPage(ctx)); next != nil {
+	fmt.Println(next.At(0)["id"])
+}
+
+pager := page.Pager()
+for {
+	record, err := pager.Next(ctx)
+	if err != nil {
+		return err
+	}
+	if record == nil {
+		break
+	}
+	fmt.Println(record["id"])
+}
+```
+
+Go 1.23 and later range iteration:
+
+```go
+// Requires Go 1.23 or later.
+for record, err := range page.All(ctx) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(record["id"])
+}
+
+for record, err := range page.Pager().All(ctx) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(record["id"])
+}
+```
+
+The range iterator lives behind a `//go:build go1.23` build constraint, so Go 1.22 builds without `iter` support and callers on Go 1.22 use `Pager.Next`.
+
+### Conversations cursor
+
+`Conversations.List` accepts `StartingAfter` for cursor pagination. Send the same `Order` and `OrderBy` with every request; cursors only work with `OrderBy: "updated_at"` or `OrderBy: "created_at"`. When more rows exist, `Pages` can include `starting_after` (the next cursor) alongside `next`:
+
+```go
+params := gist.ConversationListParams{
+	Order:        "asc",
+	OrderBy:      "updated_at",
+	UpdatedSince: 1_700_000_000,
+}
+for {
+	conversations := must(client.Conversations.List(ctx, params))
+	for _, conversation := range conversations.Items {
+		fmt.Println(conversation["id"])
+	}
+	cursor, _ := conversations.Pages["starting_after"].(string)
+	if cursor == "" {
+		break
+	}
+	params.StartingAfter = cursor
+}
+```
+
+`NextPage` and lazy paging also work for conversations because they follow `pages["next"]`, which already carries the cursor and filters. Invalid or mismatched cursor queries return HTTP 400 `*gist.BadRequestError` with the server message. `Conversations.Search` preserves its POST body across pages; see [Search](#search). `Articles.Search` drops filters from server links; see the workaround under [Articles and collections](#articles-and-collections).
+
+## Errors
+
+API and transport failures implement `error` and match the base `*gist.Error` through `errors.As`. Local misuse returns `*gist.ArgumentError`, which is not an SDK API error and is rejected locally before any I/O.
+
+| Error | HTTP status | Notes |
+| --- | --- | --- |
+| `*gist.Error` | — | Base SDK error for API and transport failures; `ConnectionError` and `APIError` match it through `errors.As`. |
+| `*gist.ArgumentError` | — | Local misuse: invalid options, missing or blank IDs, bad lookup combinations, non-array batch contacts, invalid upload input, invalid tag contacts. Never dispatched. |
+| `*gist.APIError` | any non-2xx | Base API error; other statuses including 409, 413 and 3xx return it directly. Fields: `Status int`, `Headers map[string][]string` (lowercase names, all values preserved), `Body string` (raw response body), `Errors []map[string]any` (only object entries), `Code any`, `Message string`. |
+| `*gist.BadRequestError` | 400 | Wraps `*APIError` via `Unwrap`. |
+| `*gist.AuthenticationError` | 401 | Invalid token, or an OAuth token on a resource it cannot access. |
+| `*gist.PermissionError` | 403 | Also returned when a read-only API key attempts a write other than `conversations.search`. |
+| `*gist.NotFoundError` | 404 | |
+| `*gist.UnprocessableEntityError` | 422, or 2xx with `errors` | Also returned when the API answers 2xx with an `errors` body instead of the expected record, list key or whole-body marker (`Status` stays the real status, usually 200). |
+| `*gist.RateLimitError` | 429 | Adds `Limit *int` and `ResetAt *time.Time` parsed from lowercase `x-ratelimit-limit` and `x-ratelimit-reset`; invalid or absent values are nil. `ResetAt` is UTC. |
+| `*gist.ServerError` | 5xx | |
+| `*gist.ConnectionError` | — | Timeouts, refused connections, DNS, TLS and other transport failures. Has `Message`, `Cause` and `Unwrap()`; `errors.Is` works for context cancellation and deadlines. |
+
+**Raw bodies are sensitive.** `APIError.Body` and `APIError.Headers` preserve the server's response, including raw HTML from proxies or arbitrary error text; a proxy or server may echo request data or credentials in a message or header. The client redacts its own token from `APIError.Message` if a proxy echoes it in the error message and `APIError.GoString()` avoids the raw body, but `Body`, `Headers`, `Code` and `Errors` can still contain sensitive data. Do not log or forward raw error bodies or headers blindly. `ConnectionError` never includes credentials.
+
+Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record, list key or whole-body marker and gets that instead, it returns `*gist.UnprocessableEntityError` whose `Status` is 200 and whose message is the first error message, or `The API returned errors with HTTP 200` when none is usable. The presence of the expected key wins even if `errors` is present. Whole-body methods without a marker (`Contacts.BatchStatus`, `SubscriptionTypes.Subscribe`, `SubscriptionTypes.Unsubscribe`, `Forms.Subscribe`, `Campaigns.Subscribe`, `Campaigns.Unsubscribe`) return such bodies unchanged. Whole-body marker operations (`Client.TokenInfo` expects `workspace_id`, `Contacts.BatchCreate` expects `batch_id`, and deletes of articles, collections and news items expect `message`) return the same `UnprocessableEntityError`.
+
+Error messages use the first structured error's `code` and non-empty `message`, then the first useful string when there are no object entries, then top-level `errors` string, top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for 2xx error bodies). Non-JSON error bodies preserve the raw body and fallback status message. Invalid UTF-8 is replaced with U+FFFD. An empty or whitespace-only 2xx response returns a nil map for object methods (or an empty page for list methods) before envelope wrapping. Invalid non-empty JSON in a 2xx response returns plain `*gist.APIError` with `Message: "Invalid JSON in response (HTTP <status>)"`, raw body, headers and no retry.
+
+**Approved Go difference — CORE-038.** When an object-returning method receives a 2xx JSON array or non-null scalar instead of an object, Go returns a typed `*gist.APIError` retaining the actual `Status`, lowercase `Headers` and raw `Body`, with message `Unexpected response body (HTTP <status>)`. For example, `GET /contacts/5` returning HTTP 200 `[1]` makes `Contacts.Find` return that `*APIError`; it does not silently discard the value. This is the approved difference from RESP-02 and CORE-038 in the shared contract and is not identical Ruby behavior. List methods instead wrap missing/non-array records as an empty page.
+
+```go
+_, err := client.Contacts.Find(ctx, 42)
+var notFound *gist.NotFoundError
+var rateLimited *gist.RateLimitError
+var apiErr *gist.APIError
+var connectionErr *gist.ConnectionError
+
+switch {
+case errors.As(err, &notFound):
+	fmt.Println("not found", notFound.Status, notFound.Message)
+case errors.As(err, &rateLimited):
+	fmt.Println("rate limited", rateLimited.Limit, rateLimited.ResetAt)
+case errors.As(err, &apiErr):
+	// Log only selected fields; apiErr.Body may contain sensitive data.
+	fmt.Println("API error", apiErr.Status, apiErr.Code, apiErr.Message)
+case errors.As(err, &connectionErr):
+	fmt.Println("connection error", connectionErr.Message, connectionErr.Cause)
+}
+```
+
+Local validation failures use `*gist.ArgumentError` and never dispatch a request; server validation failures arrive as typed HTTP errors mapped by status. `errors.As` can match both the specific wrapper and `*gist.APIError` because each wrapper unwraps to `*gist.APIError`. `errors.Is` matches context cancellation and deadlines through `ConnectionError`'s cause.
+
+## Retries
+
+The client makes up to `max_retries` extra attempts (default `2`; `0` disables retries). All retry reasons in one call share a single attempt budget, so a call makes at most `max_retries + 1` total attempts; after the last attempt the final error is returned. Hidden HTTP transport retries are disabled: connections are fresh per request, request bodies are not replayable by the transport, and redirects are not followed.
+
+- **429 on any method** waits until the `X-RateLimit-Reset` timestamp when it is in the future, capped at 10 seconds; without that header, or when the timestamp is invalid or in the past, it uses the exponential fallback (1 second, 2 seconds, 4, 8, then capped at 10 seconds).
+- **Connection never established** (open/connect timeout, refused connection, DNS failure, host unreachable during connect) on any method retries with backoff `0.5 s × 2^attempt` plus up to 25% positive jitter, capped at 10 seconds.
+- **GET only** retries failures after the connection is open (read timeouts, connection resets, malformed or truncated responses, post-connect TLS errors) and `502`, `503` or `504` responses, with the same `0.5 s` exponential backoff and cap.
+- **TLS handshake or certificate verification failures while connecting** are never retried.
+- **POST, PATCH and DELETE are never retried** after the request may have reached the server: read timeouts, resets, lost responses and `502`, `503` or `504` raise immediately (a POST that gets 503 makes exactly one request, including uploads). `500` and other `4xx` responses are never retried, and neither are `2xx` invalid JSON or `2xx` error bodies, or `3xx` responses.
+- Retry waits stop immediately when the context is cancelled or its deadline expires. `WithPause` injects a deterministic sleep for tests without changing retry decisions.
+
+## Thread safety
+
+One `*gist.Client` can be shared across goroutines: each request has independent state, resource readers are built once and hold no per-request mutable state, and tokens and configuration are isolated per client instance. There is no connection pooling; each request opens its own connection and disables keep-alive reuse. Requests are safe to cancel concurrently through their contexts. `Client.String()`, `Client.GoString()`, resource formatting and transport formatting never include the access token; there is no public token reader.
+
+## Supported Go versions
+
+Go 1.22 and later. CI runs on Linux with Go 1.22.x, Go 1.23.x and the current stable release. The module has no third-party runtime dependencies and uses only the standard library (`net/http`, `encoding/json`, `context`, `iter` on Go 1.23+ and related packages). The Go 1.23 `iter.Seq2` methods are isolated behind a `//go:build go1.23` build constraint so Go 1.22 builds and tests remain supported; use `Pager.Next(ctx)` on Go 1.22 and `page.All(ctx)` or `page.Pager().All(ctx)` on Go 1.23+.
+
+## Development
+
+```sh
+gofmt -l .
+go build ./...
+go vet ./...
+go test -count=1 ./...
+go test -race -count=1 ./...
+golangci-lint run ./...
+go run ./cmd/parity
+```
+
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (130 operations and 442 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+
+```sh
+go run ./cmd/parity <path-to-contract.md>
+```
+
+The release metadata tests check `Version`, the dated `CHANGELOG.md` section, the MIT license, README coverage and the CI workflow. To verify a tag against `Version` and the changelog locally without pushing anything:
+
+```sh
+GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.0.0 go test -count=1 -run TestReleaseMetadata .
+```
+
+### Live smoke check
+
+`go run ./cmd/smoke` is a manual smoke check only. It creates, updates and deletes records across most resources (contacts, conversations, tags, companies, notes, pipelines, stages, deals, draft articles and news items) and adds ecommerce records and an uploaded image that the API cannot delete, so run it only against the authorized demo workspace and never in CI:
+
+```sh
+GIST_API_KEY=your-demo-key go run ./cmd/smoke
+```
+
+Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for the smoke process; never use the internal workspace key. The command calls `TokenInfo` first and aborts before any mutation unless `workspace_id` equals `4uowcpnl`. It uses unique `t3test-go-<run>` labels and matching `example.com` email addresses, prints safe step names, outcomes, counts, record IDs and skip reasons without credentials or customer data, and requires zero failures. It skips only `collections.update` until external-api #97 is fixed and the same data-dependent skips as the reference suite when prerequisites are absent; a failed prerequisite remains a failure. Teammate HTTP 500 (#111) gets no blanket exemption.
+
+## Releasing
+
+1. Update `Version` in `core_transport.go` and add a matching dated section to `CHANGELOG.md`, for example `## 1.0.1 (2026-12-18)`. The first release is `Version = "1.0.0"` with `## 1.0.0 (2026-12-19)`. Undated, unreleased, empty or duplicate sections are rejected by the offline metadata checks and CI.
+2. Merge the change to the default branch (`main`).
+3. The owner creates and pushes a tag matching the version (`vX.Y.Z`), for example `git tag v1.0.1 && git push origin v1.0.1`. Go modules consume Git tags directly, so there is no registry publishing step or release workflow. Never push, tag or publish without the owner's explicit authorization.
+
+The CI workflow runs offline with read-only permissions: it checks formatting, verifies the tag (when the workflow ref is a tag) against `Version` and the dated changelog, builds, vets, runs tests and race tests on Go 1.22.x, 1.23.x and stable, runs the standalone parity command without private docs, and runs golangci-lint v2.16.0 on stable. It never publishes, pushes tags or writes to the repository.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

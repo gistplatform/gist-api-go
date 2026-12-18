@@ -152,13 +152,13 @@ func TestCORE009(t *testing.T) {
 
 func TestCORE010(t *testing.T) {
 	_, err := gist.NewClient("tok", gist.WithMaxRetries(-1))
-	requireArgError(t, err, "")
+	requireArgError(t, err, "max_retries must be a non-negative integer")
 }
 
 func TestCORE011(t *testing.T) {
 	for _, value := range []any{"2", 1.5} {
 		_, err := gist.NewClient("tok", gist.WithMaxRetries(value))
-		requireArgError(t, err, "")
+		requireArgError(t, err, "max_retries must be a non-negative integer")
 	}
 }
 
@@ -183,8 +183,11 @@ func TestCORE013(t *testing.T) {
 	}
 	for i, option := range cases {
 		_, err := gist.NewClient("tok", option)
-		requireArgError(t, err, "")
-		_ = i
+		want := "open_timeout must be a positive duration"
+		if i >= 3 {
+			want = "read_timeout must be a positive duration"
+		}
+		requireArgError(t, err, want)
 	}
 }
 

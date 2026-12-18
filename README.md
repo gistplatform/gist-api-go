@@ -96,7 +96,7 @@ client, err := gist.NewClient(
 )
 ```
 
-Invalid options return a `*gist.ArgumentError` locally before any request. `client.BaseURL()` returns the normalised base URL. Requests send exactly one `Authorization: Bearer <token>` header, `Accept: application/json`, and `User-Agent: gist-api-go/<Version> go/<runtime version>`. JSON bodies set `Content-Type: application/json`; bodyless `GET` and `DELETE` requests omit it. Tokens are never sent in query parameters. A lower-level `gist.Transport` with the same options is available through `gist.NewTransport` for raw `Request`, `GetLink` and `FollowLink` calls.
+The transport connects directly and ignores proxy environment variables. Invalid options return a `*gist.ArgumentError` locally before any request. `client.BaseURL()` returns the normalised base URL. Requests send exactly one `Authorization: Bearer <token>` header, `Accept: application/json`, and `User-Agent: gist-api-go/<Version> go/<runtime version>`. JSON bodies set `Content-Type: application/json`; bodyless `GET` and `DELETE` requests omit it. Tokens are never sent in query parameters. A lower-level `gist.Transport` with the same options is available through `gist.NewTransport` for raw `Request`, `GetLink` and `FollowLink` calls.
 
 ## Values, JSON numbers and request inputs
 
@@ -191,7 +191,7 @@ must(client.Contacts.AddCompany(ctx, 42, gist.ContactCompanyParams{ExternalID: "
 must(client.Contacts.RemoveCompany(ctx, 42, 7))
 ```
 
-`ContactParams.CompanyID` set to explicit JSON `null` detaches the contact from its company (`gist.Extra{"company_id": nil}`); `company_id` and `company_external_id` are mutually exclusive server-side.
+`Extra` with an explicit JSON `null` for `company_id` detaches the contact from its company (`gist.Extra{"company_id": nil}`); `company_id` and `company_external_id` are mutually exclusive server-side.
 
 ## Conversations
 
@@ -567,6 +567,8 @@ must(client.Collections.Update(ctx, "getting-started", gist.CollectionParams{
 must(client.Collections.Delete(ctx, "getting-started")) // returns {"message": ...}
 ```
 
+An unsupported locale can produce a successful response containing only a `message`. Check for the expected ID before using a newly created article or collection.
+
 Until the API is fixed:
 
 - `Articles.List` without `Status` returns only drafts; pass `Status: "published"` for published articles.
@@ -604,7 +606,7 @@ defer file.Close()
 must(client.Assets.Upload(ctx, file, gist.UploadOptions{ContentType: "image/png"}))
 ```
 
-`Assets.Upload(ctx, file, opts...)` accepts a path string or any `io.Reader` (for example `*os.File` or `*bytes.Reader`). `UploadOptions` controls optional `Filename` and `ContentType`. A path is read once in binary mode and closed by the SDK; a caller-provided stream is read once to the end and left open. The default filename is the path basename (or the basename of a stream's `Name`/`Path` when available), falling back to `upload`; the default content type is `application/octet-stream`. Multipart headers sanitise CR/LF, quotes (`%22`) and backslashes (`%5C`). The body is buffered once with an exact `Content-Length` and a single part named `file`. The API accepts JPEG, PNG, GIF and WebP files up to 5 MB and sniffs content; an oversized file returns HTTP 413 as plain `*gist.APIError`. Uploads are POSTs and are not retried after a 503 or read timeout. Assets are API key only.
+`Assets.Upload(ctx, file, opts...)` accepts a path string or any `io.Reader` (for example `*os.File` or `*bytes.Reader`). `UploadOptions` controls optional `Filename` and `ContentType`. A path is read once in binary mode and closed by the SDK; a caller-provided stream is read once to the end and left open. The default filename is the path basename (or the basename of a stream's `Name`/`Path` when available), falling back to `upload`; the default content type is `application/octet-stream`. Multipart headers sanitise CR/LF, quotes (`%22`) and backslashes (`%5C`). The body is buffered once with an exact `Content-Length` and a single part named `file`. The API accepts JPEG, PNG, GIF and WebP files up to 5 MB and sniffs content; an oversized file returns HTTP 413 as plain `*gist.APIError`. Local file or stream read failures wrap the original I/O error, which you can inspect with `errors.Is` or `errors.As`. Uploads are POSTs and are not retried after a 503 or read timeout. Assets are API key only.
 
 ## News
 
@@ -724,7 +726,7 @@ The workspace comes from the authenticated credential; there is no public worksp
 
 ## Pagination
 
-List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds a snapshot of the records array; `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}`) produces an empty page.
+List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds the object records. The typed pager iterates those objects. Use `Page.RawRecords()` for a shallow copy of the complete records array, including any unexpected scalar or null entries. `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}`) produces an empty page.
 
 A page supports local access without I/O: `Len()`, `Empty()`, `At(index)`, `Records()` (a slice copy), `Items`, `Pages`, `HasNextPage()`, explicit `NextPage(ctx)`, and lazy pagers `Pager().Next(ctx)` (Go 1.22+) and `Page.All(ctx)`/`Pager().All(ctx)` (Go 1.23+).
 
@@ -821,7 +823,7 @@ API and transport failures implement `error` and match the base `*gist.Error` th
 | `*gist.ServerError` | 5xx | |
 | `*gist.ConnectionError` | — | Timeouts, refused connections, DNS, TLS and other transport failures. Has `Message`, `Cause` and `Unwrap()`; `errors.Is` works for context cancellation and deadlines. |
 
-**Raw bodies are sensitive.** `APIError.Body` and `APIError.Headers` preserve the server's response, including raw HTML from proxies or arbitrary error text; a proxy or server may echo request data or credentials in a message or header. The client redacts its own token from `APIError.Message` if a proxy echoes it in the error message and `APIError.GoString()` avoids the raw body, but `Body`, `Headers`, `Code` and `Errors` can still contain sensitive data. Do not log or forward raw error bodies or headers blindly. `ConnectionError` never includes credentials.
+**Raw bodies are sensitive.** The client redacts its own access token from error messages, response bodies, header values and structured error fields if the server echoes it. Other private data may remain. Avoid logging these fields or the underlying network error, which can include lookup queries.
 
 Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record, list key or whole-body marker and gets that instead, it returns `*gist.UnprocessableEntityError` whose `Status` is 200 and whose message is the first error message, or `The API returned errors with HTTP 200` when none is usable. The presence of the expected key wins even if `errors` is present. Whole-body methods without a marker (`Contacts.BatchStatus`, `SubscriptionTypes.Subscribe`, `SubscriptionTypes.Unsubscribe`, `Forms.Subscribe`, `Campaigns.Subscribe`, `Campaigns.Unsubscribe`) return such bodies unchanged. Whole-body marker operations (`Client.TokenInfo` expects `workspace_id`, `Contacts.BatchCreate` expects `batch_id`, and deletes of articles, collections and news items expect `message`) return the same `UnprocessableEntityError`.
 
@@ -902,7 +904,7 @@ GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.0.0 go test -count=1 -run TestReleaseMeta
 GIST_API_KEY=your-demo-key go run ./cmd/smoke
 ```
 
-Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for the smoke process; never use the internal workspace key. The command calls `TokenInfo` first and aborts before any mutation unless `workspace_id` equals `4uowcpnl`. It uses unique `t3test-go-<run>` labels and matching `example.com` email addresses, prints safe step names, outcomes, counts, record IDs and skip reasons without credentials or customer data, and requires zero failures. It skips only `collections.update` until external-api #97 is fixed and the same data-dependent skips as the reference suite when prerequisites are absent; a failed prerequisite remains a failure. Teammate HTTP 500 (#111) gets no blanket exemption.
+Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for the smoke process; never use the internal workspace key. The command calls `TokenInfo` first and aborts before any mutation unless `workspace_id` equals `4uowcpnl`. It uses unique `t3test-go-<run>` labels and matching `example.com` email addresses, prints safe step names, outcomes, counts and skip reasons without credentials or customer data, and requires zero failures. It skips only `collections.update` until external-api #97 is fixed and the same data-dependent skips as the reference suite when prerequisites are absent; a failed prerequisite remains a failure. Teammate HTTP 500 (#111) gets no blanket exemption.
 
 ## Releasing
 

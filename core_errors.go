@@ -327,3 +327,64 @@ func parseJSON(text string) (any, error) {
 	}
 	return value, nil
 }
+
+// A proxy can echo Authorization in headers, plain text or nested JSON. Only
+// redact errors created by this transport. Successful results are caller data.
+func (t *Transport) redactError(err error) {
+	var api *APIError
+	if !errors.As(err, &api) || t.accessToken == "" {
+		return
+	}
+	redact := func(text string) string { return strings.ReplaceAll(text, t.accessToken, "[REDACTED]") }
+	api.Message = redact(api.Message)
+	for _, values := range api.Headers {
+		for i, value := range values {
+			values[i] = redact(value)
+		}
+	}
+	api.Body = redact(api.Body)
+	// JSON escaping can hide an echoed token from a literal string search.
+	if strings.Contains(api.Body, `\`) {
+		if data, err := parseJSON(api.Body); err == nil {
+			changed := false
+			clean := redactJSON(data, func(text string) string {
+				result := redact(text)
+				if result != text {
+					changed = true
+				}
+				return result
+			})
+			if changed {
+				if encoded, err := json.Marshal(clean); err == nil {
+					api.Body = string(encoded)
+				} else {
+					api.Body = "[REDACTED]"
+				}
+			}
+		}
+	}
+	api.Code = redactJSON(api.Code, redact)
+	for _, entry := range api.Errors {
+		redactJSON(entry, redact)
+	}
+}
+
+func redactJSON(value any, redact func(string) string) any {
+	switch v := value.(type) {
+	case string:
+		return redact(v)
+	case []any:
+		for i, item := range v {
+			v[i] = redactJSON(item, redact)
+		}
+	case map[string]any:
+		for key, item := range v {
+			clean := redact(key)
+			if clean != key {
+				delete(v, key)
+			}
+			v[clean] = redactJSON(item, redact)
+		}
+	}
+	return value
+}

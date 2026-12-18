@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -272,5 +273,63 @@ func TestPageRetainsUnexpectedRecordValues(t *testing.T) {
 	raw[1] = nil
 	if page.RawRecords()[1] == nil {
 		t.Fatal("raw slice aliases page")
+	}
+}
+
+func TestEchoedCredentialsInErrorResponses(t *testing.T) {
+	const token = "fake-key-123456"
+	for _, status := range []int{401, 200, 502} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Echo", "Bearer "+token)
+				body := `{"errors":[{"message":"denied","code":"fake-key-123456","details":["Bearer fake-key-123456","fake-key-\u003123456"]}]}`
+				if status == 200 {
+					body = `["fake-key-123456"]`
+				}
+				if status == 502 {
+					body = "proxy echoed " + token
+				}
+				writeJSONBody(w, status, body)
+			})
+			client, err := gist.NewClient(token, gist.WithBaseURL(server.URL()), gist.WithMaxRetries(0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.TokenInfo(context.Background())
+			var api *gist.APIError
+			if !errors.As(err, &api) || api.Status != status {
+				t.Fatal("missing API error")
+			}
+			data, err := json.Marshal(api)
+			if err != nil || strings.Contains(string(data), token) {
+				t.Fatal("structured API error exposed credentials")
+			}
+		})
+	}
+}
+
+func TestOverflowingTimeoutSeconds(t *testing.T) {
+	for _, value := range []int64{1<<62 + 1, -(1 << 62) + 1} {
+		if _, err := gist.NewClient("key", gist.WithReadTimeout(value)); err == nil {
+			t.Error("overflowing seconds accepted")
+		}
+	}
+}
+
+func TestUploadIOFailuresPreserveCause(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, _ http.ResponseWriter, _ *http.Request) { t.Error("unexpected request") })
+	client := mustNewClient(t, server.URL())
+	_, err := client.Assets.Upload(context.Background(), t.TempDir()+"/missing.png")
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing path: %v", err)
+	}
+	reader, writer := io.Pipe()
+	defer func() { _ = reader.Close() }()
+	if err := writer.CloseWithError(io.ErrUnexpectedEOF); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Assets.Upload(context.Background(), reader)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("failed reader: %v", err)
 	}
 }

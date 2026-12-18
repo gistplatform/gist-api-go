@@ -159,16 +159,12 @@ func parseTimeout(name string, value any) (time.Duration, error) {
 	switch typed := value.(type) {
 	case time.Duration:
 		duration = typed
-	case int:
-		duration = time.Duration(typed) * time.Second
-	case int8:
-		duration = time.Duration(typed) * time.Second
-	case int16:
-		duration = time.Duration(typed) * time.Second
-	case int32:
-		duration = time.Duration(typed) * time.Second
-	case int64:
-		duration = time.Duration(typed) * time.Second
+	case int, int8, int16, int32, int64:
+		seconds := reflect.ValueOf(typed).Int()
+		if seconds <= 0 || seconds > math.MaxInt64/int64(time.Second) {
+			return 0, &ArgumentError{Message: message}
+		}
+		duration = time.Duration(seconds) * time.Second
 	case float32:
 		f := float64(typed)
 		if math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {

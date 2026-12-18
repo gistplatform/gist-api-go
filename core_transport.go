@@ -451,12 +451,7 @@ func (t *Transport) request(ctx context.Context, spec requestSpec) (*responseDat
 		}
 		decoded, apiErr := t.decodeResponse(response.StatusCode, normalizeHeaders(response.Header), string(responseBody), spec.expect)
 		if apiErr != nil {
-			// A proxy may echo an authorization header in its error message.
-			// Keep the original response available separately for callers.
-			var api *APIError
-			if errors.As(apiErr, &api) {
-				api.Message = strings.ReplaceAll(api.Message, t.accessToken, "[REDACTED]")
-			}
+			t.redactError(apiErr)
 			if retryableAPIError(method, apiErr) && attempt < t.maxRetries && ctx.Err() == nil {
 				if waitErr := t.wait(ctx, apiRetryDelay(apiErr, attempt)); waitErr != nil {
 					return nil, newConnectionError(connErrorGeneric, waitErr)
@@ -729,7 +724,11 @@ func (t *Transport) objectRequest(ctx context.Context, spec requestSpec, marker 
 	if err != nil {
 		return nil, err
 	}
-	return unwrapObjectResponse(response, marker, unwrap)
+	result, err := unwrapObjectResponse(response, marker, unwrap)
+	if err != nil {
+		t.redactError(err)
+	}
+	return result, err
 }
 
 func unwrapObjectResponse(response *responseData, marker string, unwrap bool) (map[string]any, error) {

@@ -25,15 +25,18 @@ func main() {
 
 func runCLI(args []string, dir string, runner testRunner, stdout, stderr io.Writer) int {
 	if len(args) > 1 {
-		fmt.Fprintln(stderr, "usage: parity [path-to-contract.md]")
+		_, _ = fmt.Fprintln(stderr, "usage: parity [path-to-contract.md]")
 		return 2
 	}
 	report, err := runParity(args, dir, runner)
 	if err != nil {
-		fmt.Fprintf(stderr, "PARITY FAILED: %s\n", err)
+		_, _ = fmt.Fprintf(stderr, "PARITY FAILED: %s\n", err)
 		return 1
 	}
-	fmt.Fprint(stdout, report)
+	if _, err := fmt.Fprint(stdout, report); err != nil {
+		_, _ = fmt.Fprintf(stderr, "cannot write parity report: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

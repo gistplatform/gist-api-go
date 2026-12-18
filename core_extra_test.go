@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -197,5 +198,26 @@ func TestLargeIntegerIDAndExtraPrecedence(t *testing.T) {
 	}
 	if extra["page"] != 1 || len(extra) != 5 {
 		t.Fatalf("caller Extra mutated: %#v", extra)
+	}
+}
+
+func TestCredentialSafetyInFormattingAndServerErrors(t *testing.T) {
+	const token = "fixture-secret-key"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": "rejected " + r.Header.Get("Authorization")})
+	}))
+	defer server.Close()
+	tr, err := gist.NewTransport(token, gist.WithBaseURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmt.Sprintf("%#v", *tr), token) {
+		t.Error("transport value exposed credential")
+	}
+	_, err = tr.Request(context.Background(), http.MethodGet, "/token/info")
+	var api *gist.APIError
+	if !errors.As(err, &api) || strings.Contains(err.Error(), token) || strings.Contains(api.Message, token) || strings.Contains(fmt.Sprintf("%#v", api), token) {
+		t.Error("expected API error with redacted message")
 	}
 }

@@ -201,11 +201,11 @@ func (c *readTimeoutConn) Read(p []byte) (int, error) {
 // BaseURL returns the normalized base URL without credentials.
 func (t *Transport) BaseURL() string { return t.baseURL }
 
-func (t *Transport) String() string {
+func (t Transport) String() string {
 	return fmt.Sprintf("gist.Transport{base_url=%q}", t.baseURL)
 }
 
-func (t *Transport) GoString() string { return t.String() }
+func (t Transport) GoString() string { return t.String() }
 
 func userAgent() string {
 	return userAgentPrefix + " go/" + runtime.Version()
@@ -451,6 +451,12 @@ func (t *Transport) request(ctx context.Context, spec requestSpec) (*responseDat
 		}
 		decoded, apiErr := t.decodeResponse(response.StatusCode, normalizeHeaders(response.Header), string(responseBody), spec.expect)
 		if apiErr != nil {
+			// A proxy may echo an authorization header in its error message.
+			// Keep the original response available separately for callers.
+			var api *APIError
+			if errors.As(apiErr, &api) {
+				api.Message = strings.ReplaceAll(api.Message, t.accessToken, "[REDACTED]")
+			}
 			if retryableAPIError(method, apiErr) && attempt < t.maxRetries && ctx.Err() == nil {
 				if waitErr := t.wait(ctx, apiRetryDelay(apiErr, attempt)); waitErr != nil {
 					return nil, newConnectionError(connErrorGeneric, waitErr)

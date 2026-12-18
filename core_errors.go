@@ -66,6 +66,11 @@ type APIError struct {
 
 func (e *APIError) Error() string { return e.Message }
 
+// GoString keeps raw server responses out of diagnostic formatting.
+func (e APIError) GoString() string {
+	return fmt.Sprintf("gist.APIError{Status:%d, Message:%q}", e.Status, e.Message)
+}
+
 // As lets errors.As match the base SDK Error type.
 func (e *APIError) As(target any) bool {
 	if t, ok := target.(**Error); ok {

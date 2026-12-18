@@ -400,6 +400,20 @@ func idInt(value any) (int, bool) {
 	return parsed, true
 }
 
+func updatedRecord(record map[string]any, err error, field string, want any) (map[string]any, error) {
+	if err != nil {
+		return nil, err
+	}
+	if field == "id" {
+		if !sameID(responseID(record), want) {
+			return nil, &smokeFailure{reason: "update returned a different id"}
+		}
+	} else if record[field] != want {
+		return nil, &smokeFailure{reason: "update did not return the expected " + field}
+	}
+	return record, nil
+}
+
 func responseID(record map[string]any) any {
 	if record == nil {
 		return nil
@@ -742,11 +756,12 @@ func (s *smoke) checkConversationActions() {
 		if !ok {
 			return nil, &smokeFailure{reason: "teammate id is not an integer"}
 		}
-		return s.client.Conversations.Assign(s.ctx, id, gist.ConversationParams{
+		record, err := s.client.Conversations.Assign(s.ctx, id, gist.ConversationParams{
 			TeammateID:   teammateID,
 			AssigneeID:   teammateID,
 			AssigneeType: "teammate",
 		})
+		return updatedRecord(record, err, "id", id)
 	})
 
 	_, _ = stepValue(s, "conversations.unassign", func() (map[string]any, error) {
@@ -780,10 +795,11 @@ func (s *smoke) checkConversationActions() {
 		if !ok {
 			return nil, &smokeFailure{reason: "teammate id is not an integer"}
 		}
-		return s.client.Conversations.Update(s.ctx, id, gist.ConversationParams{
+		record, err := s.client.Conversations.Update(s.ctx, id, gist.ConversationParams{
 			State:      "closed",
 			TeammateID: teammateID,
 		})
+		return updatedRecord(record, err, "state", "closed")
 	})
 }
 
@@ -797,7 +813,10 @@ func (s *smoke) checkConversationMessages() {
 		if err != nil {
 			return nil, err
 		}
-		if page == nil || page.Len() < 3 {
+		if s.teammatesEmpty && page.Len() == 0 {
+			return nil, &smokeFailure{reason: "expected the initial message"}
+		}
+		if !s.teammatesEmpty && page.Len() < 3 {
 			return nil, &smokeFailure{reason: "expected at least 3 messages"}
 		}
 		first := page.At(0)
@@ -1099,7 +1118,8 @@ func (s *smoke) checkNotesOn(name string, notes *gist.Notes, parentID func() (an
 		if err != nil {
 			return nil, err
 		}
-		return notes.Update(s.ctx, parent, id, gist.NoteParams{Content: "Smoke note 2"})
+		record, err := notes.Update(s.ctx, parent, id, gist.NoteParams{Content: "Smoke note 2"})
+		return updatedRecord(record, err, "content", "Smoke note 2")
 	})
 
 	_, _ = stepValue(s, name+".list", func() (*gist.Page, error) {
@@ -1147,7 +1167,8 @@ func (s *smoke) checkDeals() {
 		if err != nil {
 			return nil, err
 		}
-		return s.client.Pipelines.Update(s.ctx, id, gist.PipelineParams{Name: s.name("pipeline-updated")})
+		record, err := s.client.Pipelines.Update(s.ctx, id, gist.PipelineParams{Name: s.name("pipeline-updated")})
+		return updatedRecord(record, err, "name", s.name("pipeline-updated"))
 	})
 
 	_, _ = stepValue(s, "pipelines.list", func() (*gist.Page, error) {
@@ -1204,7 +1225,8 @@ func (s *smoke) checkStages(pipelineID any) any {
 		if err != nil {
 			return nil, err
 		}
-		return s.client.Stages.Update(s.ctx, pipelineID, id, gist.StageParams{Name: s.name("stage-updated")})
+		record, err := s.client.Stages.Update(s.ctx, pipelineID, id, gist.StageParams{Name: s.name("stage-updated")})
+		return updatedRecord(record, err, "name", s.name("stage-updated"))
 	})
 
 	_, _ = stepValue(s, "stages.list", func() (*gist.Page, error) {
@@ -1263,7 +1285,8 @@ func (s *smoke) checkDealRecords(pipelineID, stageID any) {
 		if err != nil {
 			return nil, err
 		}
-		return s.client.Deals.Update(s.ctx, id, gist.DealParams{Name: s.name("deal-updated")})
+		record, err := s.client.Deals.Update(s.ctx, id, gist.DealParams{Name: s.name("deal-updated")})
+		return updatedRecord(record, err, "name", s.name("deal-updated"))
 	})
 
 	_, _ = stepValue(s, "deals.list", func() (*gist.Page, error) {
@@ -1399,9 +1422,10 @@ func (s *smoke) checkArticles(collectionID any) {
 		if err != nil {
 			return nil, err
 		}
-		return s.client.Articles.Update(s.ctx, id, gist.ArticleParams{
+		record, err := s.client.Articles.Update(s.ctx, id, gist.ArticleParams{
 			Translations: map[string]any{"en": english},
 		})
+		return updatedRecord(record, err, "id", id)
 	})
 
 	_, _ = stepValue(s, "articles.list", func() (*gist.Page, error) {
@@ -1479,11 +1503,12 @@ func (s *smoke) checkNews() {
 		if err != nil {
 			return nil, err
 		}
-		return s.client.NewsItems.Update(s.ctx, centerID, id, gist.NewsItemParams{
+		record, err := s.client.NewsItems.Update(s.ctx, centerID, id, gist.NewsItemParams{
 			Translations: map[string]any{
 				"en": map[string]any{"title": s.name("news-updated"), "content": "<p>Smoke</p>"},
 			},
 		})
+		return updatedRecord(record, err, "id", id)
 	})
 
 	_, _ = stepValue(s, "news_items.list", func() (*gist.Page, error) {
@@ -1546,7 +1571,8 @@ func (s *smoke) checkEcommerce() {
 		return s.client.Ecommerce.Stores.Find(s.ctx, storeID)
 	})
 	_, _ = stepValue(s, "ecommerce.stores.update", func() (map[string]any, error) {
-		return s.client.Ecommerce.Stores.Update(s.ctx, storeID, gist.StoreParams{Name: &storeName})
+		record, err := s.client.Ecommerce.Stores.Update(s.ctx, storeID, gist.StoreParams{Name: &storeName})
+		return updatedRecord(record, err, "name", storeName)
 	})
 
 	customerID := s.checkEcommerceCustomer(storeID)
@@ -1571,7 +1597,8 @@ func (s *smoke) checkEcommerceCustomer(storeID any) string {
 	})
 	lastName := s.name("customer-last")
 	_, _ = stepValue(s, "ecommerce.customers.update", func() (map[string]any, error) {
-		return customers.Update(s.ctx, storeID, customerID, gist.CustomerParams{LastName: &lastName})
+		record, err := customers.Update(s.ctx, storeID, customerID, gist.CustomerParams{LastName: &lastName})
+		return updatedRecord(record, err, "last_name", lastName)
 	})
 	return customerID
 }
@@ -1591,7 +1618,8 @@ func (s *smoke) checkEcommerceCatalog(storeID any) string {
 	})
 	updatedCategoryName := s.name("category-updated")
 	_, _ = stepValue(s, "ecommerce.categories.update", func() (map[string]any, error) {
-		return ecommerce.Categories.Update(s.ctx, storeID, categoryID, gist.CategoryParams{Name: &updatedCategoryName})
+		record, err := ecommerce.Categories.Update(s.ctx, storeID, categoryID, gist.CategoryParams{Name: &updatedCategoryName})
+		return updatedRecord(record, err, "name", updatedCategoryName)
 	})
 
 	productID := s.name("product")
@@ -1608,7 +1636,8 @@ func (s *smoke) checkEcommerceCatalog(storeID any) string {
 	})
 	updatedProductTitle := s.name("product-updated")
 	_, _ = stepValue(s, "ecommerce.products.update", func() (map[string]any, error) {
-		return ecommerce.Products.Update(s.ctx, storeID, productID, gist.ProductParams{Title: &updatedProductTitle})
+		record, err := ecommerce.Products.Update(s.ctx, storeID, productID, gist.ProductParams{Title: &updatedProductTitle})
+		return updatedRecord(record, err, "title", updatedProductTitle)
 	})
 	s.checkEcommerceVariant(storeID, productID)
 	return productID
@@ -1630,7 +1659,8 @@ func (s *smoke) checkEcommerceVariant(storeID, productID any) {
 	})
 	updatedVariantTitle := s.name("variant-updated")
 	_, _ = stepValue(s, "ecommerce.variants.update", func() (map[string]any, error) {
-		return variants.Update(s.ctx, storeID, productID, variantID, gist.VariantParams{Title: &updatedVariantTitle})
+		record, err := variants.Update(s.ctx, storeID, productID, variantID, gist.VariantParams{Title: &updatedVariantTitle})
+		return updatedRecord(record, err, "title", updatedVariantTitle)
 	})
 }
 
@@ -1675,10 +1705,11 @@ func (s *smoke) checkEcommerceCartAndOrder(storeID any, customerID string, produ
 	})
 	paidStatus := "paid"
 	_, _ = stepValue(s, "ecommerce.orders.update", func() (map[string]any, error) {
-		return ecommerce.Orders.Update(s.ctx, storeID, orderID, gist.OrderParams{
+		record, err := ecommerce.Orders.Update(s.ctx, storeID, orderID, gist.OrderParams{
 			FinancialStatus: &paidStatus,
 			LineItems:       lineItems,
 		})
+		return updatedRecord(record, err, "financial_status", paidStatus)
 	})
 }
 

@@ -727,6 +727,10 @@ func (f *fakeGist) routeConversations(w http.ResponseWriter, r *http.Request, bo
 					writeJSON(w, http.StatusBadRequest, map[string]any{"message": secretMarker})
 					return
 				}
+				if f.empty("teammates") {
+					writeJSON(w, http.StatusOK, listEnvelope("messages", map[string]any{"id": 901}))
+					return
+				}
 				writeJSON(w, http.StatusOK, listEnvelope("messages",
 					map[string]any{"id": 901}, map[string]any{"id": 902}, map[string]any{"id": 903}))
 				return
@@ -2460,4 +2464,15 @@ func TestRunBoundedDeletePollingAndExpectedErrorFailures(t *testing.T) {
 			t.Fatalf("bad access token = %+v (present=%t)", step, ok)
 		}
 	})
+}
+
+func TestUpdatedRecordRejectsMissingOrStaleValues(t *testing.T) {
+	for _, record := range []map[string]any{nil, {}, {"name": "before"}} {
+		if _, err := updatedRecord(record, nil, "name", "after"); err == nil {
+			t.Error("accepted missing or stale update")
+		}
+	}
+	if _, err := updatedRecord(map[string]any{"id": json.Number("5")}, nil, "id", 5); err != nil {
+		t.Fatal(err)
+	}
 }

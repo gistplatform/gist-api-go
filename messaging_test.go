@@ -1535,3 +1535,31 @@ func TestRES279(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitZeroMessagingValuesOverrideExtra(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{}`)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	index, epoch := 0, int64(0)
+	if _, err := client.Campaigns.Subscribe(ctx, 3, gist.CampaignParams{
+		StartingEmailIndex: &index, Extra: gist.Extra{"starting_email_index": 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Events.Track(ctx, gist.EventParams{
+		OccurredAt: &epoch, Extra: gist.Extra{"occurred_at": 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Forms.Subscribe(ctx, 4, gist.FormSubscribeParams{
+		SubmittedAt: &epoch, Extra: gist.Extra{"submitted_at": 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requests := server.Requests()
+	messagingJSONBody(t, requests[0], `{"id":3,"starting_email_index":0}`)
+	messagingJSONBody(t, requests[1], `{"occurred_at":0}`)
+	messagingJSONBody(t, requests[2], `{"submitted_at":0}`)
+}

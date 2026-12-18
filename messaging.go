@@ -239,7 +239,8 @@ func (c *Conversations) Unassign(ctx context.Context, id any, params Conversatio
 	if err != nil {
 		return nil, err
 	}
-	body := mergeExtra(params.Extra, conversationAttributes(params), map[string]any{"assignee_id": nil})
+	body := conversationAttributes(params)
+	body["assignee_id"] = nil
 	return c.writeObject(ctx, "PATCH", path+"/assign", body, "conversation", true)
 }
 
@@ -303,7 +304,7 @@ type EventParams struct {
 	Email      string
 	ContactID  int
 	Properties map[string]any
-	OccurredAt int64
+	OccurredAt *int64
 	Extra      Extra
 }
 
@@ -327,8 +328,8 @@ func eventAttributes(options EventParams) map[string]any {
 	if options.Properties != nil {
 		typed["properties"] = options.Properties
 	}
-	if options.OccurredAt != 0 {
-		typed["occurred_at"] = options.OccurredAt
+	if options.OccurredAt != nil {
+		typed["occurred_at"] = *options.OccurredAt
 	}
 	return mergeExtra(options.Extra, typed, nil)
 }
@@ -710,7 +711,7 @@ type FormSubscribeParams struct {
 	PageURL              string
 	PageTitle            string
 	IPAddress            string
-	SubmittedAt          int64
+	SubmittedAt          *int64
 	ConsentToProcessText string
 	Extra                Extra
 }
@@ -778,8 +779,8 @@ func formSubscribeAttributes(options FormSubscribeParams) map[string]any {
 	if options.IPAddress != "" {
 		typed["ip_address"] = options.IPAddress
 	}
-	if options.SubmittedAt != 0 {
-		typed["submitted_at"] = options.SubmittedAt
+	if options.SubmittedAt != nil {
+		typed["submitted_at"] = *options.SubmittedAt
 	}
 	if options.ConsentToProcessText != "" {
 		typed["consent_to_process_text"] = options.ConsentToProcessText
@@ -846,7 +847,7 @@ type CampaignListParams struct {
 type CampaignParams struct {
 	Email               string
 	UserID              any
-	StartingEmailIndex  int
+	StartingEmailIndex  *int
 	ReactivateIfRemoved any
 	Extra               Extra
 }
@@ -859,8 +860,8 @@ func campaignTyped(options CampaignParams) map[string]any {
 	if !isNilValue(options.UserID) {
 		typed["user_id"] = options.UserID
 	}
-	if options.StartingEmailIndex != 0 {
-		typed["starting_email_index"] = options.StartingEmailIndex
+	if options.StartingEmailIndex != nil {
+		typed["starting_email_index"] = *options.StartingEmailIndex
 	}
 	if !isNilValue(options.ReactivateIfRemoved) {
 		typed["reactivate_if_removed"] = options.ReactivateIfRemoved

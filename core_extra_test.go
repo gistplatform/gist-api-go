@@ -256,3 +256,21 @@ func TestQueryDereferencesOptionalValues(t *testing.T) {
 		t.Errorf("query %s", got)
 	}
 }
+
+func TestPageRetainsUnexpectedRecordValues(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, 200, `{"contacts":[null,5,{"id":9},"unknown"]}`)
+	})
+	page, err := mustNewClient(t, server.URL()).Contacts.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := page.RawRecords()
+	if len(raw) != 4 || raw[0] != nil || raw[1] != json.Number("5") || raw[3] != "unknown" || page.Len() != 1 || page.At(0)["id"] != json.Number("9") {
+		t.Fatalf("unexpected records %v", raw)
+	}
+	raw[1] = nil
+	if page.RawRecords()[1] == nil {
+		t.Fatal("raw slice aliases page")
+	}
+}

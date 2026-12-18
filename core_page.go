@@ -11,6 +11,7 @@ type Page struct {
 	Items []map[string]any
 	Pages map[string]any
 
+	rawRecords []any
 	transport  *Transport
 	recordsKey string
 	method     string
@@ -22,8 +23,11 @@ func buildPage(transport *Transport, body any, recordsKey, method string, bodyJS
 	if method == "" {
 		method = "GET"
 	}
+	object, _ := body.(map[string]any)
+	raw, _ := object[recordsKey].([]any)
 	return &Page{
-		Items:      extractRecords(body, recordsKey),
+		rawRecords: raw,
+		Items:      extractRecords(raw),
 		Pages:      extractPages(body),
 		transport:  transport,
 		recordsKey: recordsKey,
@@ -33,16 +37,17 @@ func buildPage(transport *Transport, body any, recordsKey, method string, bodyJS
 	}
 }
 
-func extractRecords(body any, recordsKey string) []map[string]any {
-	records := make([]map[string]any, 0)
-	object, ok := body.(map[string]any)
-	if !ok {
-		return records
+// RawRecords returns a shallow copy of the complete records array, including
+// unexpected non-object entries that Items and the typed pager cannot represent.
+func (p *Page) RawRecords() []any {
+	if p == nil {
+		return []any{}
 	}
-	rawRecords, ok := object[recordsKey].([]any)
-	if !ok {
-		return records
-	}
+	return append([]any{}, p.rawRecords...)
+}
+
+func extractRecords(rawRecords []any) []map[string]any {
+	records := make([]map[string]any, 0, len(rawRecords))
 	for _, raw := range rawRecords {
 		if record, ok := raw.(map[string]any); ok {
 			records = append(records, record)

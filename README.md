@@ -847,7 +847,7 @@ case errors.As(err, &apiErr):
 	// Log only selected fields; apiErr.Body may contain sensitive data.
 	fmt.Println("API error", apiErr.Status, apiErr.Code, apiErr.Message)
 case errors.As(err, &connectionErr):
-	fmt.Println("connection error", connectionErr.Message, connectionErr.Cause)
+	fmt.Println("connection error", connectionErr.Message)
 }
 ```
 

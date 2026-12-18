@@ -286,13 +286,7 @@ type parityInventory struct {
 }
 
 func defaultInventory() parityInventory {
-	cases := make([]string, 0, caseCount)
-	for i := 1; i <= coreCaseCount; i++ {
-		cases = append(cases, fmt.Sprintf("CORE-%03d", i))
-	}
-	for i := 1; i <= resCaseCount; i++ {
-		cases = append(cases, fmt.Sprintf("RES-%03d", i))
-	}
+	cases := expectedCaseList()
 	return parityInventory{
 		Operations:     append([]string(nil), operationNames...),
 		Cases:          cases,
@@ -338,25 +332,15 @@ func validateInventory(inv parityInventory) error {
 		problems = append(problems, fmt.Sprintf("duplicate cases: %s", strings.Join(dup, ", ")))
 	}
 	expectedCases := expectedCaseList()
-	if len(inv.Cases) == len(expectedCases) {
-		missing, unexpected := diffStrings(expectedCases, inv.Cases)
-		if len(missing) > 0 {
-			problems = append(problems, fmt.Sprintf("missing cases: %s", strings.Join(missing, ", ")))
-		}
-		if len(unexpected) > 0 {
-			problems = append(problems, fmt.Sprintf("unexpected cases: %s", strings.Join(unexpected, ", ")))
-		}
-		if len(missing) == 0 && len(unexpected) == 0 && strings.Join(expectedCases, ",") != strings.Join(inv.Cases, ",") {
-			problems = append(problems, "case order differs from inventory")
-		}
-	} else {
-		missing, unexpected := diffStrings(expectedCases, inv.Cases)
-		if len(missing) > 0 {
-			problems = append(problems, fmt.Sprintf("missing cases: %s", strings.Join(missing, ", ")))
-		}
-		if len(unexpected) > 0 {
-			problems = append(problems, fmt.Sprintf("unexpected cases: %s", strings.Join(unexpected, ", ")))
-		}
+	missing, unexpected := diffStrings(expectedCases, inv.Cases)
+	if len(missing) > 0 {
+		problems = append(problems, fmt.Sprintf("missing cases: %s", strings.Join(missing, ", ")))
+	}
+	if len(unexpected) > 0 {
+		problems = append(problems, fmt.Sprintf("unexpected cases: %s", strings.Join(unexpected, ", ")))
+	}
+	if len(missing) == 0 && len(unexpected) == 0 && strings.Join(expectedCases, ",") != strings.Join(inv.Cases, ",") {
+		problems = append(problems, "case order differs from inventory")
 	}
 	knownOps := stringSet(inv.Operations)
 	knownCases := stringSet(inv.Cases)

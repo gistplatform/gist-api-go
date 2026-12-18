@@ -1099,3 +1099,11 @@ func generatedFixtureTests(inv parityInventory, skipTest string) string {
 	}
 	return b.String()
 }
+
+func TestOperationCoverageRequiresExactName(t *testing.T) {
+	for _, name := range []string{"TestCompanyNotesFindBy", "TestCompanyNotesDeleteRejected", "TestCompanyNotes/Find"} {
+		if testNameMatchesOperation(name, "company_notes.find") || testNameMatchesOperation(name, "company_notes.delete") {
+			t.Errorf("unrelated test %s counted as operation coverage", name)
+		}
+	}
+}

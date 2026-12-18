@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"unicode"
 )
 
 type goTestEvent struct {
@@ -193,72 +192,11 @@ func parseCaseTestName(testName string) (string, bool) {
 }
 
 func testNameMatchesOperation(testName, op string) bool {
-	expected := operationTokens(op)
-	if len(expected) == 0 {
-		return false
+	if _, subtest, ok := strings.Cut(testName, "/"); ok {
+		return subtest == op
 	}
-	testWords := map[string]bool{}
-	for _, word := range identifierWords(testName) {
-		testWords[stemWord(word)] = true
-	}
-	for _, token := range expected {
-		if !testWords[stemWord(token)] {
-			return false
-		}
-	}
-	return true
-}
-
-func operationTokens(op string) []string {
-	if strings.HasPrefix(op, "client.") {
-		op = strings.TrimPrefix(op, "client.")
-	}
-	fields := strings.FieldsFunc(op, func(r rune) bool { return r == '.' || r == '_' })
-	out := make([]string, 0, len(fields))
-	for _, field := range fields {
-		if field != "" {
-			out = append(out, strings.ToLower(field))
-		}
-	}
-	return out
-}
-
-func identifierWords(name string) []string {
-	var words []string
-	var current []rune
-	runes := []rune(name)
-	flush := func() {
-		if len(current) > 0 {
-			words = append(words, string(current))
-			current = current[:0]
-		}
-	}
-	for i, r := range runes {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			flush()
-			continue
-		}
-		if unicode.IsUpper(r) && len(current) > 0 {
-			prev := runes[i-1]
-			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
-			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
-				flush()
-			}
-		}
-		current = append(current, unicode.ToLower(r))
-	}
-	flush()
-	return words
-}
-
-func stemWord(word string) string {
-	if len(word) > 4 && strings.HasSuffix(word, "ies") {
-		return word[:len(word)-3] + "y"
-	}
-	if len(word) > 3 && strings.HasSuffix(word, "s") && !strings.HasSuffix(word, "ss") {
-		return strings.TrimSuffix(word, "s")
-	}
-	return word
+	path, err := operationSelector(op)
+	return err == nil && testName == "Test"+strings.Join(path, "")
 }
 
 func sortedKeys(set map[string]bool) []string {

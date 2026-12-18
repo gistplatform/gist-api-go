@@ -57,7 +57,7 @@ func TestCORE004(t *testing.T) {
 				requests = append(requests, seen{method: r.Method, path: r.URL.Path, auth: append([]string(nil), r.Header.Values("Authorization")...)})
 				mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"contacts":[]}`)
+				_, _ = io.WriteString(w, `{"teams":[]}`)
 			}))
 			defer server.Close()
 
@@ -65,16 +65,16 @@ func TestCORE004(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewClient: %v", err)
 			}
-			if _, err := client.Contacts.List(context.Background()); err != nil {
-				t.Fatalf("Contacts.List: %v", err)
+			if _, err := client.Teams.List(context.Background()); err != nil {
+				t.Fatalf("Teams.List: %v", err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
 			if len(requests) != 1 {
 				t.Fatalf("requests=%#v, want 1 GET", requests)
 			}
-			if requests[0].method != http.MethodGet || requests[0].path != "/contacts" {
-				t.Fatalf("request=%#v, want GET /contacts", requests[0])
+			if requests[0].method != http.MethodGet || requests[0].path != "/teams" {
+				t.Fatalf("request=%#v, want GET /teams", requests[0])
 			}
 			assertEqual(t, requests[0].auth, []string{"Bearer tok"})
 		})
@@ -110,7 +110,7 @@ func TestCORE007(t *testing.T) {
 		mu.Lock()
 		hits = append(hits, hit{method: r.Method, path: r.URL.Path})
 		mu.Unlock()
-		_, _ = io.WriteString(w, `{"contacts":[]}`)
+		_, _ = io.WriteString(w, `{"teams":[]}`)
 	}))
 	defer server.Close()
 
@@ -119,8 +119,8 @@ func TestCORE007(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewClient(%q): %v", base, err)
 		}
-		if _, err := client.Contacts.List(context.Background()); err != nil {
-			t.Fatalf("Contacts.List(%q): %v", base, err)
+		if _, err := client.Teams.List(context.Background()); err != nil {
+			t.Fatalf("Teams.List(%q): %v", base, err)
 		}
 	}
 	mu.Lock()
@@ -129,8 +129,8 @@ func TestCORE007(t *testing.T) {
 		t.Fatalf("hits=%#v, want 2", hits)
 	}
 	for _, h := range hits {
-		if h.method != http.MethodGet || h.path != "/contacts" {
-			t.Fatalf("hit=%#v, want GET /contacts", h)
+		if h.method != http.MethodGet || h.path != "/teams" {
+			t.Fatalf("hit=%#v, want GET /teams", h)
 		}
 	}
 }
@@ -307,15 +307,15 @@ func TestCORE019(t *testing.T) {
 		mu.Lock()
 		header = r.Header.Clone()
 		mu.Unlock()
-		_, _ = io.WriteString(w, `{"contacts":[]}`)
+		_, _ = io.WriteString(w, `{"teams":[]}`)
 	}))
 	defer server.Close()
 	client, err := gist.NewClient("tok", gist.WithBaseURL(server.URL), gist.WithPause(func(_ time.Duration) {}))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	if _, err := client.Contacts.List(context.Background()); err != nil {
-		t.Fatalf("Contacts.List: %v", err)
+	if _, err := client.Teams.List(context.Background()); err != nil {
+		t.Fatalf("Teams.List: %v", err)
 	}
 	mu.Lock()
 	defer mu.Unlock()

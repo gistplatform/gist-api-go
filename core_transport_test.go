@@ -936,7 +936,7 @@ func TestCORE132(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	_, err = client.Contacts.List(context.Background())
+	_, err = client.Teams.List(context.Background())
 	var connErr *gist.ConnectionError
 	if !errors.As(err, &connErr) {
 		t.Fatalf("got %T: %v, want ConnectionError", err, err)

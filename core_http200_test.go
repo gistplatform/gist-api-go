@@ -79,7 +79,7 @@ func TestCORE025(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	_, err = client.Conversations.Search(context.Background(), nil)
+	_, err = client.Conversations.Tag(context.Background(), 7, gist.ConversationParams{Tags: "a,b", MessageID: 1})
 	var unprocessable *gist.UnprocessableEntityError
 	if !errors.As(err, &unprocessable) {
 		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)
@@ -98,7 +98,7 @@ func TestCORE026(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	_, err = client.Conversations.Search(context.Background(), nil)
+	_, err = client.Conversations.Create(context.Background(), gist.ConversationParams{Body: "hi"})
 	var unprocessable *gist.UnprocessableEntityError
 	if !errors.As(err, &unprocessable) {
 		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)
@@ -168,11 +168,11 @@ func TestCORE030(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSONBody(w, http.StatusOK, body)
 	})
-	transport, err := gist.NewTransport("tok", gist.WithBaseURL(server.URL()))
+	client, err := gist.NewClient("tok", gist.WithBaseURL(server.URL()))
 	if err != nil {
-		t.Fatalf("NewTransport: %v", err)
+		t.Fatalf("NewClient: %v", err)
 	}
-	result, err := transport.Request(context.Background(), http.MethodPost, "/campaigns")
+	result, err := client.Campaigns.Subscribe(context.Background(), 3, gist.CampaignParams{Email: "a@example.com"})
 	if err != nil {
 		t.Fatalf("Request: %v", err)
 	}
@@ -225,19 +225,16 @@ func TestCORE034(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSONBody(w, http.StatusOK, sharedHTTP200Failure)
 	})
-	transport, err := gist.NewTransport("tok", gist.WithBaseURL(server.URL()), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	client, err := gist.NewClient("tok", gist.WithBaseURL(server.URL()), gist.WithMaxRetries(2), gist.WithPause(pause.record))
 	if err != nil {
-		t.Fatalf("NewTransport: %v", err)
+		t.Fatalf("NewClient: %v", err)
 	}
-	_, patchErr := transport.Request(context.Background(), http.MethodPatch, "/conversations/7", gist.RequestOptions{
-		Body:   map[string]any{"state": "closed"},
-		Expect: "conversation",
-	})
+	_, patchErr := client.Conversations.Update(context.Background(), 7, gist.ConversationParams{State: "closed"})
 	var unprocessable *gist.UnprocessableEntityError
 	if !errors.As(patchErr, &unprocessable) {
 		t.Fatalf("PATCH got %T: %v, want UnprocessableEntityError", patchErr, patchErr)
 	}
-	_, deleteErr := transport.Request(context.Background(), http.MethodDelete, "/tags/3", gist.RequestOptions{Expect: "tag"})
+	_, deleteErr := client.Tags.Delete(context.Background(), 3)
 	if !errors.As(deleteErr, &unprocessable) {
 		t.Fatalf("DELETE got %T: %v, want UnprocessableEntityError", deleteErr, deleteErr)
 	}

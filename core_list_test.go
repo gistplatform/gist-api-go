@@ -51,10 +51,10 @@ func TestCORE032(t *testing.T) {
 
 func TestCORE061(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1,"name":"Support"},{"id":2,"name":"Sales"}]}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1,"name":"Support"},{"id":2,"name":"Sales"}]}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -81,10 +81,10 @@ func TestCORE061(t *testing.T) {
 
 func TestCORE062(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}]}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}]}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -101,10 +101,10 @@ func TestCORE062(t *testing.T) {
 
 func TestCORE063(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestCORE064(t *testing.T) {
 	})
 	client := mustListClient(t, server.URL())
 	for i := 0; i < 2; i++ {
-		page, err := client.Contacts.List(context.Background())
+		page, err := client.Teams.List(context.Background())
 		if err != nil {
 			t.Fatalf("List %d: %v", i, err)
 		}
@@ -134,12 +134,12 @@ func TestCORE064(t *testing.T) {
 }
 
 func TestCORE065(t *testing.T) {
-	link := "https://api.getgist.com/contacts?page=2"
+	link := "https://api.getgist.com/teams?page=2"
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[],"pages":{"next":"`+link+`"}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[],"pages":{"next":"`+link+`"}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -150,12 +150,12 @@ func TestCORE065(t *testing.T) {
 }
 
 func TestCORE066(t *testing.T) {
-	link := "https://api.getgist.com/contacts?page=2"
+	link := "https://api.getgist.com/teams?page=2"
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[],"pages":null,"page":{"next":"`+link+`"}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[],"pages":null,"page":{"next":"`+link+`"}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -167,10 +167,10 @@ func TestCORE066(t *testing.T) {
 
 func TestCORE067(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[]}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[]}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -193,17 +193,17 @@ func TestCORE068(t *testing.T) {
 	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
 		switch index {
 		case 0:
-			writeJSONBody(w, http.StatusOK, `{"contacts":[],"pages":{"next":""}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[],"pages":{"next":""}}`)
 		case 1:
-			writeJSONBody(w, http.StatusOK, `{"contacts":[],"pages":{"next":123}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[],"pages":{"next":123}}`)
 		default:
-			writeJSONBody(w, http.StatusOK, `{"contacts":[],"pages":{"next":"https://api.getgist.com/contacts?page=2"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[],"pages":{"next":"https://api.getgist.com/teams?page=2"}}`)
 		}
 	})
 	client := mustListClient(t, server.URL())
 	want := []bool{false, false, true}
 	for i, expected := range want {
-		page, err := client.Contacts.List(context.Background())
+		page, err := client.Teams.List(context.Background())
 		if err != nil {
 			t.Fatalf("List %d: %v", i, err)
 		}
@@ -225,13 +225,13 @@ func TestCORE068(t *testing.T) {
 func TestCORE069(t *testing.T) {
 	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
 		if index == 0 {
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"/contacts?page=2"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":"/teams?page=2"}}`)
 			return
 		}
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestCORE069(t *testing.T) {
 	if len(requests) != 2 {
 		t.Fatalf("requests=%#v, want 2", requests)
 	}
-	if requests[1].Method != http.MethodGet || requests[1].RequestURI != "/contacts?page=2" {
+	if requests[1].Method != http.MethodGet || requests[1].RequestURI != "/teams?page=2" {
 		t.Fatalf("second request=%#v", requests[1])
 	}
 	if len(requests[1].Body) != 0 || requests[1].Header.Get("Content-Type") != "" {
@@ -305,10 +305,10 @@ func TestCORE070(t *testing.T) {
 
 func TestCORE071(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"name":"Ada"}],"pages":{"next":"https://api.getgist.com/contacts?page=2"}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"name":"Ada"}],"pages":{"next":"https://api.getgist.com/teams?page=2"}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -326,18 +326,18 @@ func TestCORE072(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		switch r.URL.RawQuery {
 		case "":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1},{"id":2}],"pages":{"next":"/contacts?page=2"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1},{"id":2}],"pages":{"next":"/teams?page=2"}}`)
 		case "page=2":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":3}],"pages":{"next":"/contacts?page=3"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":3}],"pages":{"next":"/teams?page=3"}}`)
 		case "page=3":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":4}],"pages":{}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":4}],"pages":{}}`)
 		default:
 			t.Errorf("unexpected query %q", r.URL.RawQuery)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -358,19 +358,19 @@ func TestCORE072(t *testing.T) {
 	for _, request := range server.Requests() {
 		uris = append(uris, request.RequestURI)
 	}
-	assertEqual(t, uris, []string{"/contacts", "/contacts?page=2", "/contacts?page=3"})
+	assertEqual(t, uris, []string{"/teams", "/teams?page=2", "/teams?page=3"})
 }
 
 func TestCORE073(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery == "" {
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"/contacts?page=2"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":"/teams?page=2"}}`)
 			return
 		}
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -399,16 +399,16 @@ func TestCORE073(t *testing.T) {
 }
 
 func TestCORE074(t *testing.T) {
-	link := "/contacts?page=2"
+	link := "/teams?page=2"
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery == "" {
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"`+link+`"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":"`+link+`"}}`)
 			return
 		}
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{"next":"`+link+`"}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{"next":"`+link+`"}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -432,10 +432,10 @@ func TestCORE074(t *testing.T) {
 
 func TestCORE075(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1,"name":"Support"}],"pages":{"next":"https://api.getgist.com/contacts?page=2"}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1,"name":"Support"}],"pages":{"next":"https://api.getgist.com/teams?page=2"}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -451,10 +451,10 @@ func TestCORE075(t *testing.T) {
 
 func TestCORE076(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -464,16 +464,16 @@ func TestCORE076(t *testing.T) {
 }
 
 func TestCORE077(t *testing.T) {
-	link := "https://api.getgist.com/contacts?page=2"
+	link := "https://api.getgist.com/teams?page=2"
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery == "" {
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"`+link+`"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":"`+link+`"}}`)
 			return
 		}
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -489,22 +489,22 @@ func TestCORE077(t *testing.T) {
 		t.Fatalf("second.NextPage=%v err=%v, want nil nil", again, err)
 	}
 	requests := server.Requests()
-	if len(requests) != 2 || requests[1].RequestURI != "/contacts?page=2" {
+	if len(requests) != 2 || requests[1].RequestURI != "/teams?page=2" {
 		t.Fatalf("requests=%#v", requests)
 	}
 }
 
 func TestCORE078(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/contacts" {
+		if r.RequestURI == "/teams" {
 			link := "https://api.getgist.com/teams?starting_after=abc&order_by=updated_at"
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"page":{"next":"`+link+`"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"page":{"next":"`+link+`"}}`)
 			return
 		}
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"page":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"page":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -521,14 +521,14 @@ func TestCORE078(t *testing.T) {
 
 func TestCORE079(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/contacts" {
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"https://evil.example/teams?page=2"}}`)
+		if r.RequestURI == "/teams" {
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":"https://evil.example/teams?page=2"}}`)
 			return
 		}
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -550,17 +550,17 @@ func TestCORE080(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		switch r.URL.RawQuery {
 		case "":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"/contacts?page=2"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":"/teams?page=2"}}`)
 		case "page=2":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{"next":"/contacts?page=3"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{"next":"/teams?page=3"}}`)
 		case "page=3":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":3}],"pages":{}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":3}],"pages":{}}`)
 		default:
 			t.Errorf("unexpected query %q", r.URL.RawQuery)
 		}
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -586,17 +586,17 @@ func TestCORE081(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		switch r.URL.RawQuery {
 		case "":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":"/contacts?page=a"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":"/teams?page=a"}}`)
 		case "page=a":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{"next":"/contacts?page=b"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{"next":"/teams?page=b"}}`)
 		case "page=b":
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":3}],"pages":{"next":"/contacts?page=a"}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":3}],"pages":{"next":"/teams?page=a"}}`)
 		default:
 			t.Errorf("unexpected query %q", r.URL.RawQuery)
 		}
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -630,13 +630,13 @@ func runLinkResolutionCase(t *testing.T, link, expectedRequestURI string) {
 	t.Helper()
 	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
 		if index == 0 {
-			writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":1}],"pages":{"next":`+mustJSONString(t, link)+`}}`)
+			writeJSONBody(w, http.StatusOK, `{"teams":[{"id":1}],"pages":{"next":`+mustJSONString(t, link)+`}}`)
 			return
 		}
-		writeJSONBody(w, http.StatusOK, `{"contacts":[{"id":2}],"pages":{}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[{"id":2}],"pages":{}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -666,10 +666,10 @@ func TestCORE087(t *testing.T) { runLinkResolutionCase(t, "//evil.com/x", "/x") 
 func runInvalidLinkCase(t *testing.T, link string) {
 	t.Helper()
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusOK, `{"contacts":[],"pages":{"next":`+mustJSONString(t, link)+`}}`)
+		writeJSONBody(w, http.StatusOK, `{"teams":[],"pages":{"next":`+mustJSONString(t, link)+`}}`)
 	})
 	client := mustListClient(t, server.URL())
-	page, err := client.Contacts.List(context.Background())
+	page, err := client.Teams.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}

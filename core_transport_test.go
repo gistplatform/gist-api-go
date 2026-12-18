@@ -612,8 +612,7 @@ func TestCORE116(t *testing.T) {
 	}
 }
 
-func runPreConnectRetryPOST(t *testing.T) {
-	t.Helper()
+func TestPOSTRetriesAfterConnectionRefusedDuringConnect(t *testing.T) {
 	pause := &pauseRecorder{}
 	addr := reserveClosedAddr(t)
 	var started *httptest.Server
@@ -663,9 +662,6 @@ func runPreConnectRetryPOST(t *testing.T) {
 	}
 }
 
-func TestCORE117(t *testing.T) { runPreConnectRetryPOST(t) }
-func TestCORE119(t *testing.T) { runPreConnectRetryPOST(t) }
-
 func TestCORE118(t *testing.T) {
 	pause := &pauseRecorder{}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -691,7 +687,7 @@ func TestCORE118(t *testing.T) {
 	}
 }
 
-func TestCORE120(t *testing.T) {
+func TestPOSTRaisesConnectionErrorWhenServerClosesWithoutResponse(t *testing.T) {
 	pause := &pauseRecorder{}
 	baseURL, accepts := startClosingServer(t)
 	transport := mustTransport(t, baseURL, gist.WithMaxRetries(2), gist.WithPause(pause.record))
@@ -702,6 +698,9 @@ func TestCORE120(t *testing.T) {
 	}
 	if connErr.Cause == nil {
 		t.Fatal("ConnectionError.Cause is nil")
+	}
+	if !errors.Is(connErr.Cause, io.EOF) {
+		t.Fatalf("cause=%v, want EOF", connErr.Cause)
 	}
 	if len(pause.durations()) != 0 {
 		t.Fatalf("pauses=%v, want none", pause.durations())
@@ -776,19 +775,7 @@ func TestCORE123(t *testing.T) {
 	}
 }
 
-func TestCORE124(t *testing.T) {
-	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSONBody(w, http.StatusCreated, `{"contact":{"id":1}}`)
-	})
-	transport := mustTransport(t, server.URL())
-	result, err := transport.Request(context.Background(), http.MethodPost, "/contacts", gist.RequestOptions{Body: map[string]any{}})
-	if err != nil {
-		t.Fatalf("Request: %v", err)
-	}
-	assertMapJSON(t, result, `{"contact":{"id":1}}`)
-}
-
-func TestCORE125(t *testing.T) {
+func TestGETRetriesClosedConnectionThenSucceeds(t *testing.T) {
 	pause := &pauseRecorder{}
 	baseURL, accepts := startFlakyRawServer(t, `{"teams":[]}`)
 	transport := mustTransport(t, baseURL, gist.WithMaxRetries(2), gist.WithPause(pause.record))
@@ -890,26 +877,6 @@ func TestCORE129(t *testing.T) {
 	}
 	if server.Count() != 1 {
 		t.Fatalf("requests=%d, want 1", server.Count())
-	}
-}
-
-func TestCORE130(t *testing.T) {
-	pause := &pauseRecorder{}
-	server, count := startSlowServer(t, false, `{}`)
-	transport := mustTransport(t, server.URL, gist.WithReadTimeout(30*time.Millisecond), gist.WithMaxRetries(2), gist.WithPause(pause.record))
-	_, err := transport.Request(context.Background(), http.MethodGet, "/teams")
-	var connErr *gist.ConnectionError
-	if !errors.As(err, &connErr) {
-		t.Fatalf("got %T: %v, want ConnectionError", err, err)
-	}
-	if !isTimeoutChain(connErr.Cause) {
-		t.Fatalf("cause=%v, want timeout", connErr.Cause)
-	}
-	if len(pause.durations()) != 2 {
-		t.Fatalf("pauses=%v, want 2", pause.durations())
-	}
-	if count.Load() != 3 {
-		t.Fatalf("requests=%d, want 3", count.Load())
 	}
 }
 

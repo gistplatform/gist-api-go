@@ -539,20 +539,10 @@ func looksLikeDialError(err error) bool {
 }
 
 func isTLSError(err error) bool {
-	if err == nil {
-		return false
-	}
 	var certErr *tls.CertificateVerificationError
-	if errors.As(err, &certErr) {
-		return true
-	}
-	text := strings.ToLower(err.Error())
-	for _, marker := range []string{"tls:", "x509:", "certificate", "ssl", "tls handshake", "handshake failure", "wrong version number"} {
-		if strings.Contains(text, marker) {
-			return true
-		}
-	}
-	return false
+	var record tls.RecordHeaderError
+	var alert tls.AlertError
+	return errors.As(err, &certErr) || errors.As(err, &record) || errors.As(err, &alert)
 }
 
 func isTimeoutError(err error) bool {
@@ -567,14 +557,7 @@ func isTimeoutError(err error) bool {
 }
 
 func isHostUnreachable(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH) {
-		return true
-	}
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "host unreachable") || strings.Contains(text, "no route to host")
+	return errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)
 }
 
 type connErrorKind int
@@ -590,16 +573,22 @@ func newConnectionError(kind connErrorKind, cause error) *ConnectionError {
 	if cause == nil {
 		cause = errors.New("connection failed")
 	}
+	// Keep the original error for errors.As, but omit user data from the URL in logs.
+	detail := cause
+	var requestErr *url.Error
+	if errors.As(cause, &requestErr) && requestErr.Err != nil {
+		detail = requestErr.Err
+	}
 	var message string
 	switch kind {
 	case connErrorReadTimeout:
-		message = "read timeout: " + cause.Error()
+		message = "read timeout: " + detail.Error()
 	case connErrorTLS:
-		message = "TLS error: " + cause.Error()
+		message = "TLS error: " + detail.Error()
 	case connErrorHostUnreachable:
-		message = "host unreachable error: " + cause.Error()
+		message = "host unreachable error: " + detail.Error()
 	default:
-		message = fmt.Sprintf("%T: %s", cause, cause.Error())
+		message = fmt.Sprintf("%T: %s", detail, detail.Error())
 	}
 	return &ConnectionError{Message: message, Cause: cause}
 }

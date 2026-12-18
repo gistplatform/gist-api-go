@@ -399,6 +399,17 @@ func encodePathSegment(value string) string {
 	return strings.ReplaceAll(encoded, ".", "%2E")
 }
 
+func queryValue(value any) any {
+	rv := reflect.ValueOf(value)
+	for rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() || isNilValue(rv.Interface()) {
+		return nil
+	}
+	return rv.Interface()
+}
+
 func encodeQuery(query map[string]any) string {
 	if len(query) == 0 {
 		return ""
@@ -421,11 +432,14 @@ func encodeQuery(query map[string]any) string {
 		builder.WriteString(encodeFormComponent(value))
 	}
 	for _, key := range keys {
-		value := query[key]
+		value := queryValue(query[key])
+		if value == nil {
+			continue
+		}
 		rv := reflect.ValueOf(value)
 		if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array) {
 			for i := 0; i < rv.Len(); i++ {
-				item := rv.Index(i).Interface()
+				item := queryValue(rv.Index(i).Interface())
 				if item == nil {
 					continue
 				}

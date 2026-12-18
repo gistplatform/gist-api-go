@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
+
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -379,6 +379,8 @@ func TestCORE107(t *testing.T) {
 		writeJSONBody(w, http.StatusOK, `{}`)
 	})
 	transport := mustTransport(t, server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	deadline := time.Unix(reset, 0)
+	before := time.Until(deadline)
 	if _, err := transport.Request(context.Background(), http.MethodGet, "/contacts"); err != nil {
 		t.Fatalf("Request: %v", err)
 	}
@@ -386,9 +388,9 @@ func TestCORE107(t *testing.T) {
 	if len(durations) != 1 {
 		t.Fatalf("pauses=%v, want 1", durations)
 	}
-	delay := durations[0].Seconds()
-	if math.Abs(delay-5.0) > 1.0 {
-		t.Fatalf("pause=%v seconds, want within 1.0 of 5.0", delay)
+	delay := durations[0]
+	if delay < time.Until(deadline) || delay > before {
+		t.Fatalf("pause=%v, want time remaining until %v", delay, deadline)
 	}
 }
 

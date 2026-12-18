@@ -221,3 +221,38 @@ func TestCredentialSafetyInFormattingAndServerErrors(t *testing.T) {
 		t.Error("expected API error with redacted message")
 	}
 }
+
+func TestDialClassificationIgnoresURLAndKeepsQueriesPrivate(t *testing.T) {
+	pause := &pauseRecorder{}
+	client, err := gist.NewClient("key", gist.WithBaseURL("http://"+reserveClosedAddr(t)), gist.WithPause(pause.record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Contacts.FindBy(context.Background(), gist.ContactLookup{Email: "certificate@example.com"})
+	var conn *gist.ConnectionError
+	if !errors.As(err, &conn) {
+		t.Fatal("expected connection error")
+	}
+	if strings.Contains(conn.Error(), "certificate") || strings.Contains(conn.Error(), "email=") {
+		t.Error("error text includes private lookup parameters")
+	}
+	if strings.Contains(conn.Error(), "TLS error") || len(pause.durations()) != 2 {
+		t.Error("lookup value changed dial error classification or retries")
+	}
+}
+
+func TestQueryDereferencesOptionalValues(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) { writeJSONBody(w, 200, `{"segments":[]}`) })
+	client := mustNewClient(t, server.URL())
+	no, zero := false, 0
+	_, err := client.Segments.List(context.Background(), gist.SegmentListParams{
+		IncludeCount: &no,
+		Extra:        gist.Extra{"omit": (*string)(nil), "ids": []*int{nil, &zero}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := server.Requests()[0].RequestURI; got != "/segments?ids=0&include_count=false" {
+		t.Errorf("query %s", got)
+	}
+}

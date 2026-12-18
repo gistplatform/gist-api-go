@@ -269,7 +269,7 @@ func TestCORE120(t *testing.T) {
 	if !errors.Is(connErr.Cause, syscall.EHOSTUNREACH) {
 		t.Fatalf("cause=%T %v, want host unreachable error", connErr.Cause, connErr.Cause)
 	}
-	wantMessage := "host unreachable error: " + connErr.Cause.Error()
+	wantMessage := "host unreachable error: " + hostUnreachable.Error()
 	if connErr.Error() != wantMessage {
 		t.Fatalf("message=%q, want %q", connErr.Error(), wantMessage)
 	}

@@ -309,7 +309,7 @@ func TestEchoedCredentialsInErrorResponses(t *testing.T) {
 }
 
 func TestOverflowingTimeoutSeconds(t *testing.T) {
-	for _, value := range []int64{1<<62 + 1, -(1 << 62) + 1} {
+	for _, value := range []any{int64(1<<62 + 1), int64(-(1 << 62) + 1), float32(1e12), 1e12, json.Number("1e12")} {
 		if _, err := gist.NewClient("key", gist.WithReadTimeout(value)); err == nil {
 			t.Error("overflowing seconds accepted")
 		}

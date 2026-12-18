@@ -165,23 +165,18 @@ func parseTimeout(name string, value any) (time.Duration, error) {
 			return 0, &ArgumentError{Message: message}
 		}
 		duration = time.Duration(seconds) * time.Second
-	case float32:
-		f := float64(typed)
-		if math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+	case float32, float64:
+		seconds := reflect.ValueOf(typed).Float()
+		if !(seconds > 0 && seconds < float64(math.MaxInt64)/float64(time.Second)) {
 			return 0, &ArgumentError{Message: message}
 		}
-		duration = time.Duration(f * float64(time.Second))
-	case float64:
-		if math.IsNaN(typed) || math.IsInf(typed, 0) || typed <= 0 {
-			return 0, &ArgumentError{Message: message}
-		}
-		duration = time.Duration(typed * float64(time.Second))
+		duration = time.Duration(seconds * float64(time.Second))
 	case json.Number:
-		f, err := strconv.ParseFloat(string(typed), 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		seconds, err := typed.Float64()
+		if err != nil {
 			return 0, &ArgumentError{Message: message}
 		}
-		duration = time.Duration(f * float64(time.Second))
+		return parseTimeout(name, seconds)
 	default:
 		return 0, &ArgumentError{Message: message}
 	}

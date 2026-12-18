@@ -327,7 +327,7 @@ func TestCORE019(t *testing.T) {
 		t.Fatalf("Accept=%q", header.Get("Accept"))
 	}
 	ua := header.Get("User-Agent")
-	if !strings.HasPrefix(ua, "gist-api-go/1.0.0 go/") {
+	if !strings.HasPrefix(ua, "gist-api-go/"+gist.Version+" go/") {
 		t.Fatalf("User-Agent=%q", ua)
 	}
 	if len(header.Values("Content-Type")) != 0 {

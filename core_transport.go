@@ -204,14 +204,14 @@ func (c *readTimeoutConn) armReadTimeout() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.armed = true
-	_ = c.Conn.SetReadDeadline(time.Now().Add(c.readTimeout))
+	_ = c.SetReadDeadline(time.Now().Add(c.readTimeout))
 }
 
 func (c *readTimeoutConn) Read(p []byte) (int, error) {
 	if c.readTimeout > 0 {
 		c.mu.Lock()
 		if c.armed {
-			_ = c.Conn.SetReadDeadline(time.Now().Add(c.readTimeout))
+			_ = c.SetReadDeadline(time.Now().Add(c.readTimeout))
 		}
 		c.mu.Unlock()
 	}

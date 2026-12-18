@@ -94,6 +94,10 @@ client, err := gist.NewClient(
 	gist.WithReadTimeout(30*time.Second),
 	gist.WithMaxRetries(2),
 )
+if err != nil {
+    return err
+}
+fmt.Println(client.BaseURL())
 ```
 
 The transport connects directly and ignores proxy environment variables. Invalid options return a `*gist.ArgumentError` locally before any request. `client.BaseURL()` returns the normalised base URL. Requests send exactly one `Authorization: Bearer <token>` header, `Accept: application/json`, and `User-Agent: gist-api-go/<Version> go/<runtime version>`. JSON bodies set `Content-Type: application/json`; bodyless `GET` and `DELETE` requests omit it. Tokens are never sent in query parameters. A lower-level `gist.Transport` with the same options is available through `gist.NewTransport` for raw `Request`, `GetLink` and `FollowLink` calls.
@@ -115,12 +119,19 @@ _, err := client.Contacts.Create(ctx, gist.ContactParams{
 	Extra: gist.Extra{"company_id": nil, "tags": []string{}},
 })
 
+if err != nil {
+    return err
+}
+
 // Pointer fields send explicit empty strings; Extra can carry explicit null.
 empty := ""
 _, err = client.Ecommerce.Stores.Update(ctx, "store-1", gist.StoreParams{
 	Name:  &empty,
 	Extra: gist.Extra{"status": nil},
 })
+if err != nil {
+    return err
+}
 ```
 
 ## Authentication
@@ -763,6 +774,7 @@ Go 1.23 and later range iteration:
 
 ```go
 // Requires Go 1.23 or later.
+page := must(client.Contacts.List(ctx))
 for record, err := range page.All(ctx) {
 	if err != nil {
 		return err
@@ -822,6 +834,8 @@ API and transport failures implement `error` and match the base `*gist.Error` th
 | `*gist.RateLimitError` | 429 | Adds `Limit *int` and `ResetAt *time.Time` parsed from lowercase `x-ratelimit-limit` and `x-ratelimit-reset`; invalid or absent values are nil. `ResetAt` is UTC. |
 | `*gist.ServerError` | 5xx | |
 | `*gist.ConnectionError` | — | Timeouts, refused connections, DNS, TLS and other transport failures. Has `Message`, `Cause` and `Unwrap()`; `errors.Is` works for context cancellation and deadlines. |
+
+To construct API errors in tests, use `NewAPIError`, `NewAPIErrorFromResponse` or `NewAPIErrorFromErrorBody`. These constructors have no client credential to redact.
 
 **Raw bodies are sensitive.** The client redacts its own access token from error messages, response bodies, header values and structured error fields if the server echoes it. Other private data may remain. Avoid logging these fields or the underlying network error, which can include lookup queries.
 
@@ -906,9 +920,11 @@ GIST_API_KEY=your-demo-key go run ./cmd/smoke
 
 Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for the smoke process; never use the internal workspace key. The command calls `TokenInfo` first and aborts before any mutation unless `workspace_id` equals `4uowcpnl`. It uses unique `t3test-go-<run>` labels and matching `example.com` email addresses, prints safe step names, outcomes, counts and skip reasons without credentials or customer data, and requires zero failures. It skips only `collections.update` until external-api #97 is fixed and the same data-dependent skips as the reference suite when prerequisites are absent; a failed prerequisite remains a failure. Teammate HTTP 500 (#111) gets no blanket exemption.
 
+Ecommerce customer creation validates the email domain. If the server rejects the reserved `example.com` address with HTTP 422, customer lookup, cart and order steps also fail. The smoke command reports those failures.
+
 ## Releasing
 
-1. Update `Version` in `core_transport.go` and add a matching dated section to `CHANGELOG.md`, for example `## 1.0.1 (2026-12-18)`. The first release is `Version = "1.0.0"` with `## 1.0.0 (2026-12-19)`. Undated, unreleased, empty or duplicate sections are rejected by the offline metadata checks and CI.
+1. Update `Version` in `core_transport.go` and the version in the README install and tag check commands. Add a matching dated section to `CHANGELOG.md`, for example `## 1.0.1 (2026-12-20)`. The first release is `Version = "1.0.0"` with `## 1.0.0 (2026-12-19)`. Undated, unreleased, empty or duplicate sections are rejected by the offline metadata checks and CI.
 2. Merge the change to the default branch (`main`).
 3. The owner creates and pushes a tag matching the version (`vX.Y.Z`), for example `git tag v1.0.1 && git push origin v1.0.1`. Go modules consume Git tags directly, so there is no registry publishing step or release workflow. Never push, tag or publish without the owner's explicit authorization.
 

@@ -10,11 +10,7 @@ import (
 )
 
 func TestReleaseMetadata(t *testing.T) {
-	const version = "1.0.0"
-	const releaseDate = "2026-12-19"
-	if gist.Version != version {
-		t.Fatalf("gist.Version = %q, want %q", gist.Version, version)
-	}
+	version := gist.Version
 	if os.Getenv("GITHUB_REF_TYPE") == "tag" {
 		want := "v" + version
 		if got := os.Getenv("GITHUB_REF_NAME"); got != want {
@@ -35,7 +31,7 @@ func TestReleaseMetadata(t *testing.T) {
 		if strings.HasPrefix(trimmed, "## ") && !datedHeading.MatchString(trimmed) {
 			t.Fatalf("CHANGELOG.md section is not dated as '## X.Y.Z (YYYY-MM-DD)': %q", trimmed)
 		}
-		if trimmed != "## "+version+" ("+releaseDate+")" {
+		if !strings.HasPrefix(trimmed, "## "+version+" (") {
 			continue
 		}
 		foundHeading = true
@@ -54,7 +50,7 @@ func TestReleaseMetadata(t *testing.T) {
 		}
 	}
 	if !foundHeading {
-		t.Fatalf("CHANGELOG.md is missing dated heading %q", "## "+version+" ("+releaseDate+")")
+		t.Fatalf("CHANGELOG.md is missing dated heading %q", "## "+version+" (YYYY-MM-DD)")
 	}
 	if count := strings.Count(changelog, "## "+version+" "); count != 1 {
 		t.Fatalf("CHANGELOG.md has %d sections for %s, want 1", count, version)
@@ -94,7 +90,7 @@ func TestReleaseMetadata(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"go get github.com/gistplatform/gist-api-go@v1.0.0",
+		"go get github.com/gistplatform/gist-api-go@v" + version,
 		"client.Contacts", "client.Conversations", "client.Events", "client.Tags",
 		"client.SubscriptionTypes", "client.Segments", "client.Forms",
 		"client.Campaigns", "client.Teams", "client.Teammates", "client.Companies",

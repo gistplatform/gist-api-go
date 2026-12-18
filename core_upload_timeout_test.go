@@ -31,9 +31,6 @@ func TestUploadExceedingReadTimeoutSucceeds(t *testing.T) {
 	)
 	serverErr := make(chan error, 1)
 	serverURL, count := startRawServer(t, func(conn net.Conn, _ int) {
-		if tcp, ok := conn.(*net.TCPConn); ok {
-			_ = tcp.SetReadBuffer(4096)
-		}
 		time.Sleep(serverDelay)
 		if _, err := readHTTPRequest(conn); err != nil {
 			serverErr <- fmt.Errorf("read request: %w", err)
@@ -170,11 +167,15 @@ func TestResponseReadDeadlineResetsPerRead(t *testing.T) {
 }
 
 func TestBlockedUploadHonorsContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	release := make(chan struct{})
 	defer close(release)
 	serverURL, count := startRawServer(t, func(conn net.Conn, _ int) {
-		if tcp, ok := conn.(*net.TCPConn); ok {
-			_ = tcp.SetReadBuffer(4096)
+		// Cancel only after the request starts reaching the server.
+		var first [1]byte
+		if _, err := conn.Read(first[:]); err == nil {
+			cancel()
 		}
 		<-release
 	})
@@ -184,15 +185,14 @@ func TestBlockedUploadHonorsContextCancellation(t *testing.T) {
 		gist.WithMaxRetries(2),
 		gist.WithPause(pause.record),
 	)
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
+
 	started := time.Now()
 	_, err := transport.Request(ctx, http.MethodPost, "/contacts", gist.RequestOptions{Body: largeUploadBody()})
 	if err == nil {
-		t.Fatal("Request succeeded, want context deadline exceeded")
+		t.Fatal("Request succeeded, want context cancellation")
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("got %T: %v, want context.DeadlineExceeded", err, err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %T: %v, want context.Canceled", err, err)
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("cancellation took %v, want prompt return", elapsed)

@@ -58,7 +58,7 @@ func TestCORE093(t *testing.T) {
 	if request.Header.Get("Accept") != "application/json" {
 		t.Fatalf("Accept=%q", request.Header.Get("Accept"))
 	}
-	if !strings.HasPrefix(request.Header.Get("User-Agent"), "gist-api-go/1.0.0 go/") {
+	if !strings.HasPrefix(request.Header.Get("User-Agent"), "gist-api-go/"+gist.Version+" go/") {
 		t.Fatalf("User-Agent=%q", request.Header.Get("User-Agent"))
 	}
 	if len(request.Header.Values("Content-Type")) != 0 {

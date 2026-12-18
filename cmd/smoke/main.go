@@ -1557,7 +1557,7 @@ func (s *smoke) checkEcommerce() {
 func (s *smoke) checkEcommerceCustomer(storeID any) string {
 	customers := s.client.Ecommerce.Customers
 	customerID := s.name("customer")
-	email := customerID + "@example.com"
+	email := customerID + "@mailinator.com"
 	firstName := s.name("customer-first")
 	_, _ = stepValue(s, "ecommerce.customers.create", func() (map[string]any, error) {
 		return customers.Create(s.ctx, storeID, gist.CustomerParams{

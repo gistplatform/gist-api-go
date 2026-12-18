@@ -1511,6 +1511,7 @@ func assertOutputSafe(t *testing.T, stdout, stderr string) {
 		secretMarker,
 		expectedTeammate,
 		"@example.com",
+		"@mailinator.com",
 		"t3test-go-",
 		"http://",
 		"https://",
@@ -2010,7 +2011,7 @@ func TestRunHappyPathSmokeFlow(t *testing.T) {
 	}
 	customerCreate := decodeRequestJSON(t, requireOneRequest(t, requests, http.MethodPost, "/ecommerce/stores/store-1901/customers"))
 	if scalarText(customerCreate["customer_id"]) != label("customer") ||
-		scalarText(customerCreate["email_address"]) != label("customer")+"@example.com" ||
+		scalarText(customerCreate["email_address"]) != label("customer")+"@mailinator.com" ||
 		scalarText(customerCreate["first_name"]) != label("customer-first") {
 		t.Fatal("ecommerce.customers.create body mismatch")
 	}

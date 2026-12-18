@@ -918,9 +918,9 @@ GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.0.0 go test -count=1 -run TestReleaseMeta
 GIST_API_KEY=your-demo-key go run ./cmd/smoke
 ```
 
-Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for the smoke process; never use the internal workspace key. The command calls `TokenInfo` first and aborts before any mutation unless `workspace_id` equals `4uowcpnl`. It uses unique `t3test-go-<run>` labels and matching `example.com` email addresses, prints safe step names, outcomes, counts and skip reasons without credentials or customer data, and requires zero failures. It skips only `collections.update` until external-api #97 is fixed and the same data-dependent skips as the reference suite when prerequisites are absent; a failed prerequisite remains a failure. Teammate HTTP 500 (#111) gets no blanket exemption.
+Use only the authorized demo workspace credential loaded into `GIST_API_KEY` for the smoke process; never use the internal workspace key. The command calls `TokenInfo` first and aborts before any mutation unless `workspace_id` equals `4uowcpnl`. It uses unique `t3test-go-<run>` labels and an `example.com` contact email, prints safe step names, outcomes, counts and skip reasons without credentials or customer data, and requires zero failures. It skips only `collections.update` until external-api #97 is fixed and the same data-dependent skips as the reference suite when prerequisites are absent; a failed prerequisite remains a failure. Teammate HTTP 500 (#111) gets no blanket exemption.
 
-Ecommerce customer creation validates the email domain. If the server rejects the reserved `example.com` address with HTTP 422, customer lookup, cart and order steps also fail. The smoke command reports those failures.
+Ecommerce customer creation checks email DNS and rejects the reserved `example.com` domain. Only the synthetic ecommerce customer uses a unique `mailinator.com` address. Mailinator inboxes are public. Keep personal data and credentials out of all demo records.
 
 ## Releasing
 

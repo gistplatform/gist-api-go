@@ -1,6 +1,7 @@
 package gist_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -52,5 +53,21 @@ func crmRequireUnprocessable(t *testing.T, err error) {
 	}
 	if unprocessable.Status != http.StatusOK {
 		t.Fatalf("status=%d, want 200", unprocessable.Status)
+	}
+}
+
+func TestInvalidCompanyAndDealLookupTypes(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	client := mustNewClient(t, server.URL())
+	for _, lookup := range []gist.CompanyLookup{{Domain: true}, {ExternalID: []string{"a", "b"}}} {
+		_, err := client.Companies.FindBy(context.Background(), lookup)
+		requireArgError(t, err, "must be a string")
+	}
+	_, err := client.Deals.FindBy(context.Background(), gist.DealLookup{ExternalID: []string{"a", "b"}})
+	requireArgError(t, err, "must be a string or integer")
+	if server.Count() != 0 {
+		t.Fatal("invalid lookup dispatched")
 	}
 }

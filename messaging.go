@@ -45,7 +45,7 @@ type ConversationParams struct {
 	AssigneeID       int
 	AssigneeType     string
 	Priority         string
-	Tags             any
+	Tags             string // Comma-separated conversation tag names.
 	MessageID        int
 	TagID            int
 	SentFromDevice   string
@@ -136,7 +136,7 @@ func conversationAttributes(options ConversationParams) map[string]any {
 	if options.Priority != "" {
 		typed["priority"] = options.Priority
 	}
-	if !isNilValue(options.Tags) {
+	if options.Tags != "" {
 		typed["tags"] = options.Tags
 	}
 	if options.MessageID != 0 {
@@ -302,7 +302,6 @@ type EventParams struct {
 	ID         any
 	UserID     any
 	Email      string
-	ContactID  int
 	Properties map[string]any
 	OccurredAt *int64
 	Extra      Extra
@@ -321,9 +320,6 @@ func eventAttributes(options EventParams) map[string]any {
 	}
 	if options.Email != "" {
 		typed["email"] = options.Email
-	}
-	if options.ContactID != 0 {
-		typed["contact_id"] = options.ContactID
 	}
 	if options.Properties != nil {
 		typed["properties"] = options.Properties

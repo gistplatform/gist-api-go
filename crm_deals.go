@@ -120,6 +120,11 @@ func (d *Deals) FindBy(ctx context.Context, lookup DealLookup) (map[string]any, 
 	if err := requireNotBlank("external_id", lookup.ExternalID); err != nil {
 		return nil, err
 	}
+	if _, text := lookup.ExternalID.(string); !text {
+		if _, err := validateID(lookup.ExternalID, "external_id"); err != nil {
+			return nil, err
+		}
+	}
 	query := map[string]any{"external_id": lookup.ExternalID}
 	spec := requestSpec{method: "GET", path: "/deals", query: query}
 	return d.transport.objectRequest(ctx, spec, "deal", true)

@@ -469,12 +469,13 @@ func TestRES132(t *testing.T) {
 	messagingOne(t, server, http.MethodGet, "/conversations/count/teammates")
 }
 
+// This Ruby fixture checks literal pass-through. See TestEventIdentifiersAndConversationTags for live API inputs.
 func TestRES133(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSONBody(w, http.StatusOK, `{"conversation":{"id":5,"tags":[{"id":1,"name":"billing"}]}}`)
 	})
 	client := mustNewClient(t, server.URL())
-	got, err := client.Conversations.Tag(context.Background(), 5, gist.ConversationParams{Tags: []string{"billing"}})
+	got, err := client.Conversations.Tag(context.Background(), 5, gist.ConversationParams{Extra: gist.Extra{"tags": []string{"billing"}}})
 	if err != nil {
 		t.Fatalf("Tag: %v", err)
 	}
@@ -536,12 +537,13 @@ func TestRES204(t *testing.T) {
 	messagingOne(t, server, http.MethodGet, "/events")
 }
 
+// This Ruby fixture checks literal pass-through. See TestEventIdentifiersAndConversationTags for live API inputs.
 func TestRES205(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSONBody(w, http.StatusCreated, `{"event":{"id":8,"event_name":"signup"}}`)
 	})
 	client := mustNewClient(t, server.URL())
-	got, err := client.Events.Track(context.Background(), gist.EventParams{EventName: "signup", ContactID: 5})
+	got, err := client.Events.Track(context.Background(), gist.EventParams{EventName: "signup", Extra: gist.Extra{"contact_id": 5}})
 	if err != nil {
 		t.Fatalf("Track: %v", err)
 	}
@@ -1562,4 +1564,29 @@ func TestExplicitZeroMessagingValuesOverrideExtra(t *testing.T) {
 	messagingJSONBody(t, requests[0], `{"id":3,"starting_email_index":0}`)
 	messagingJSONBody(t, requests[1], `{"occurred_at":0}`)
 	messagingJSONBody(t, requests[2], `{"submitted_at":0}`)
+}
+
+func TestEventIdentifiersAndConversationTags(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{}`)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	for _, event := range []gist.EventParams{
+		{EventName: "signup", ID: 5, Properties: map[string]any{"trial": false}},
+		{EventName: "signup", UserID: "u1"},
+		{EventName: "signup", Email: "a@example.com"},
+	} {
+		if _, err := client.Events.Track(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.Conversations.Tag(ctx, 5, gist.ConversationParams{Tags: "billing,trial", MessageID: 4}); err != nil {
+		t.Fatal(err)
+	}
+	requests := server.Requests()
+	messagingJSONBody(t, requests[0], `{"event_name":"signup","id":5,"properties":{"trial":false}}`)
+	messagingJSONBody(t, requests[1], `{"event_name":"signup","user_id":"u1"}`)
+	messagingJSONBody(t, requests[2], `{"event_name":"signup","email":"a@example.com"}`)
+	messagingJSONBody(t, requests[3], `{"tags":"billing,trial","message_id":4}`)
 }

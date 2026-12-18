@@ -57,6 +57,12 @@ type CompanyParams struct {
 }
 
 func crmCompanyLookupQuery(lookup CompanyLookup) (map[string]any, error) {
+	if _, ok := lookup.ExternalID.(string); lookup.ExternalID != nil && !ok {
+		return nil, &ArgumentError{Message: "external_id must be a string"}
+	}
+	if _, ok := lookup.Domain.(string); lookup.Domain != nil && !ok {
+		return nil, &ArgumentError{Message: "domain must be a string"}
+	}
 	return requireExactlyOne([]string{"external_id", "domain"}, map[string]any{
 		"external_id": lookup.ExternalID,
 		"domain":      lookup.Domain,

@@ -24,7 +24,7 @@ func TestCORE023(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	_, err = client.Conversations.Search(context.Background(), nil)
+	_, err = client.Contacts.Create(context.Background(), gist.ContactParams{Email: "a@example.com"})
 	var unprocessable *gist.UnprocessableEntityError
 	if !errors.As(err, &unprocessable) {
 		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)
@@ -45,7 +45,7 @@ func TestCORE023(t *testing.T) {
 	if len(pause.durations()) != 0 {
 		t.Fatalf("pauses=%v, want none", pause.durations())
 	}
-	if server.Count() != 1 || server.Requests()[0].Method != http.MethodPost || server.Requests()[0].Path != "/conversations/search" {
+	if server.Count() != 1 || server.Requests()[0].Method != http.MethodPost || server.Requests()[0].Path != "/contacts" {
 		t.Fatalf("requests=%#v", server.Requests())
 	}
 }
@@ -58,7 +58,7 @@ func TestCORE024(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	_, err = client.Conversations.Search(context.Background(), nil)
+	_, err = client.Contacts.BatchCreate(context.Background(), []gist.ContactParams{{Email: "a@example.com"}})
 	var unprocessable *gist.UnprocessableEntityError
 	if !errors.As(err, &unprocessable) {
 		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)
@@ -148,11 +148,11 @@ func TestCORE029(t *testing.T) {
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSONBody(w, http.StatusOK, body)
 	})
-	transport, err := gist.NewTransport("tok", gist.WithBaseURL(server.URL()))
+	client, err := gist.NewClient("tok", gist.WithBaseURL(server.URL()))
 	if err != nil {
-		t.Fatalf("NewTransport: %v", err)
+		t.Fatalf("NewClient: %v", err)
 	}
-	result, err := transport.Request(context.Background(), http.MethodGet, "/contacts/batch/b1")
+	result, err := client.Contacts.BatchStatus(context.Background(), "b1")
 	if err != nil {
 		t.Fatalf("Request: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestCORE039(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	_, err = client.Conversations.Search(context.Background(), nil)
+	_, err = client.Contacts.Create(context.Background(), gist.ContactParams{Email: "a@example.com"})
 	var unprocessable *gist.UnprocessableEntityError
 	if !errors.As(err, &unprocessable) {
 		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)

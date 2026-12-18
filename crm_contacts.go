@@ -2,6 +2,7 @@ package gist
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 )
 
@@ -59,6 +60,11 @@ type ContactCompanyParams struct {
 	ID         any
 	ExternalID string
 	Extra      Extra
+}
+
+// MarshalJSON applies the same field names and Extra precedence to batch items as Create.
+func (params ContactParams) MarshalJSON() ([]byte, error) {
+	return json.Marshal(crmContactBody(params))
 }
 
 func crmContactBody(params ContactParams) map[string]any {
@@ -161,7 +167,7 @@ func (c *Contacts) BatchCreate(ctx context.Context, contacts any) (map[string]an
 	}
 	value := reflect.ValueOf(contacts)
 	if (value.Kind() != reflect.Slice && value.Kind() != reflect.Array) ||
-		(value.Kind() == reflect.Slice && value.IsNil()) {
+		(value.Kind() == reflect.Slice && (value.IsNil() || value.Type().Elem().Kind() == reflect.Uint8)) {
 		return nil, &ArgumentError{Message: "contacts must be an array"}
 	}
 	body := map[string]any{"contacts": contacts}

@@ -674,3 +674,33 @@ func TestRES100(t *testing.T) {
 		t.Fatalf("requests=%d, want 0", server.Count())
 	}
 }
+
+func TestBatchContactParamsUseContactWireKeys(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"batch_id":"batch-1"}`)
+	})
+	client := mustNewClient(t, server.URL())
+	contacts := []gist.ContactParams{{
+		Email: "a@example.com", UnsubscribedFromEmails: false,
+		Extra: gist.Extra{"email": "old@example.com", "company_id": nil},
+	}}
+	_, err := client.Contacts.BatchCreate(context.Background(), contacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crmAssertJSONBody(t, server.Requests()[0], map[string]any{"contacts": []any{
+		map[string]any{"email": "a@example.com", "unsubscribed_from_emails": false, "company_id": nil},
+	}})
+}
+
+func TestBatchRejectsBinaryInput(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	client := mustNewClient(t, server.URL())
+	_, err := client.Contacts.BatchCreate(context.Background(), []byte("not an array"))
+	requireArgError(t, err, "contacts must be an array")
+	if server.Count() != 0 {
+		t.Fatal("unexpected request")
+	}
+}

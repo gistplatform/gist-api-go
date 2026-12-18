@@ -915,8 +915,11 @@ func TestCORE130(t *testing.T) {
 
 func TestCORE131(t *testing.T) {
 	baseURL, accepts := startClosingServer(t)
-	transport := mustTransport(t, baseURL, gist.WithMaxRetries(0))
-	_, err := transport.Request(context.Background(), http.MethodDelete, "/contacts/1")
+	client, createErr := gist.NewClient("tok", gist.WithBaseURL(baseURL), gist.WithMaxRetries(0))
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
+	_, err := client.Contacts.Delete(context.Background(), 1)
 	var connErr *gist.ConnectionError
 	if !errors.As(err, &connErr) {
 		t.Fatalf("got %T: %v, want ConnectionError", err, err)

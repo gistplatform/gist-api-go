@@ -89,7 +89,7 @@ func TestCORE062(t *testing.T) {
 		t.Fatalf("List: %v", err)
 	}
 	copied := page.Records()
-	copied = append(copied, map[string]any{"id": 2})
+	copied[0] = map[string]any{"id": 2}
 	if page.Len() != 1 {
 		t.Fatalf("Len()=%d, want 1", page.Len())
 	}

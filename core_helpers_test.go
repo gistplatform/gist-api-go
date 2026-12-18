@@ -142,11 +142,3 @@ func (p *pauseRecorder) durations() []time.Duration {
 	copy(out, p.list)
 	return out
 }
-
-func seconds(durations []time.Duration) []float64 {
-	out := make([]float64, len(durations))
-	for i, d := range durations {
-		out[i] = d.Seconds()
-	}
-	return out
-}

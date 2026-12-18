@@ -156,7 +156,7 @@ func TestRES018(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSONBody(w, http.StatusCreated, assetResponseJSON)
 	})

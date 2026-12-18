@@ -347,17 +347,12 @@ func TestCORE020(t *testing.T) {
 			t.Fatalf("reader %d is nil", i)
 		}
 	}
-	if client.Contacts != client.Contacts ||
-		client.Conversations != client.Conversations ||
-		client.Events != client.Events ||
-		client.Tags != client.Tags ||
-		client.SubscriptionTypes != client.SubscriptionTypes ||
-		client.Segments != client.Segments ||
-		client.Forms != client.Forms ||
-		client.Campaigns != client.Campaigns ||
-		client.Teams != client.Teams ||
-		client.Teammates != client.Teammates {
-		t.Fatal("resource readers must return the same built-once instance")
+	other, err := gist.NewClient("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Contacts == other.Contacts || client.Conversations == other.Conversations {
+		t.Fatal("clients must not share resource instances")
 	}
 }
 

@@ -155,9 +155,9 @@ func NewTransport(accessToken string, opts ...Option) (*Transport, error) {
 	}
 	dialer := &net.Dialer{Timeout: cfg.openTimeout}
 	httpTransport := &http.Transport{
-		Proxy:             nil,
-		DisableKeepAlives: true,
-		ForceAttemptHTTP2: false,
+		TLSHandshakeTimeout: cfg.openTimeout,
+		DisableKeepAlives:   true,
+		ForceAttemptHTTP2:   false,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, dialErr := dialer.DialContext(ctx, network, addr)
 			if dialErr != nil {
@@ -193,7 +193,7 @@ type readTimeoutConn struct {
 
 func (c *readTimeoutConn) Read(p []byte) (int, error) {
 	if c.readTimeout > 0 {
-		_ = c.Conn.SetReadDeadline(time.Now().Add(c.readTimeout))
+		_ = c.SetReadDeadline(time.Now().Add(c.readTimeout))
 	}
 	return c.Conn.Read(p)
 }
@@ -843,4 +843,13 @@ func (t *Transport) followLink(ctx context.Context, link, method string, bodyJSO
 		expect:   expect,
 	}
 	return t.request(ctx, spec)
+}
+
+// writeObject encodes the payload once so safe retries reuse identical bytes.
+func (r coreResource) writeObject(ctx context.Context, method, path string, body any, marker string, unwrap bool) (map[string]any, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, &ArgumentError{Message: "request body must be JSON serializable"}
+	}
+	return r.transport.objectRequest(ctx, requestSpec{method: method, path: path, bodyJSON: data, hasBody: true}, marker, unwrap)
 }

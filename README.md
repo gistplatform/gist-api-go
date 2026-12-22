@@ -582,8 +582,6 @@ An unsupported locale can produce a successful response containing only a `messa
 
 Until the API is fixed:
 
-- `Articles.List` without `Status` returns only drafts; pass `Status: "published"` for published articles.
-- `Articles.List` with `CollectionID` returns `*gist.ServerError` (HTTP 500).
 - The page links of `Articles.Search` drop `search_text` and other unlisted filters, so `NextPage` and `Pager` return unfiltered results. To work around this, pass `Page` explicitly on each `Articles.Search` call with the original `SearchText`:
 
 ```go

@@ -31,6 +31,9 @@ type Client struct {
 	Collections       *Collections
 	HelpCenter        *HelpCenter
 	ArticleRedirects  *ArticleRedirects
+	TicketTypes       *TicketTypes
+	TicketStates      *TicketStates
+	Tickets           *Tickets
 	Assets            *Assets
 	NewsCenters       *NewsCenters
 	NewsItems         *NewsItems
@@ -68,6 +71,9 @@ func NewClient(accessToken string, opts ...Option) (*Client, error) {
 		Collections:       &Collections{coreResource: resource},
 		HelpCenter:        &HelpCenter{coreResource: resource},
 		ArticleRedirects:  &ArticleRedirects{coreResource: resource},
+		TicketTypes:       &TicketTypes{coreResource: resource},
+		TicketStates:      &TicketStates{coreResource: resource},
+		Tickets:           &Tickets{coreResource: resource},
 		Assets:            &Assets{coreResource: resource},
 		NewsCenters:       &NewsCenters{coreResource: resource},
 		NewsItems:         &NewsItems{coreResource: resource},

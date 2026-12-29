@@ -71,6 +71,15 @@ type HelpCenter struct{ coreResource }
 // ArticleRedirects is the article redirects resource.
 type ArticleRedirects struct{ coreResource }
 
+// TicketTypes is the ticket types resource.
+type TicketTypes struct{ coreResource }
+
+// TicketStates is the ticket states resource.
+type TicketStates struct{ coreResource }
+
+// Tickets is the tickets read resource.
+type Tickets struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

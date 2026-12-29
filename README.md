@@ -1,8 +1,8 @@
 # gist-api-go
 
-A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, news, file uploads and ecommerce.
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 139 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 144 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -147,6 +147,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
+| `ticket_types`, `ticket_states`, `tickets` (reads) | Yes, with `read_tickets` |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -670,6 +671,41 @@ deleted := must(client.ArticleRedirects.Delete(ctx, 8)) // {"id": 8, "deleted": 
 
 `ArticleRedirects.List` sends `GET /article_redirects` with `Locale`, `Q`, `Page` and `PerPage` (maximum 100), returns a `*gist.Page` whose records come from `redirects` and whose metadata comes from `page`, and follows server next links with the query filters preserved. `FromURL` and `Locale` select the source; `TargetType` is `article`, `collection` or `help_center`, with `TargetID` required for articles and collections and optional `Anchor` for article destinations. `Update` replaces the whole destination, so omitting `Anchor` or sending it as `nil` clears it; source edits such as `FromURL` or `Locale` are forwarded and rejected by the server with `422`. `Delete` sends a bodyless `DELETE` and returns the whole `{"id": ..., "deleted": true}` body; the `deleted` marker makes a body containing `errors` raise `*gist.UnprocessableEntityError`. Article redirects are API key only: read-only keys can list and find, but creating, updating or deleting returns `*gist.PermissionError`. Use `Extra` to send explicit JSON `null` or custom fields. `TargetID` and `Anchor` are optional, and `Anchor` is a `*string`.
 
+## Tickets
+
+```go
+// Ticket reads are GET-only; types and states are single-page lists.
+types := must(client.TicketTypes.List(ctx))
+archivedTypes := must(client.TicketTypes.List(ctx, gist.TicketTypeListParams{Archived: true}))
+for _, ticketType := range archivedTypes.Items {
+	fmt.Println(ticketType["id"], ticketType["name"])
+}
+type7 := must(client.TicketTypes.Find(ctx, 7, gist.TicketTypeFindParams{Archived: true}))
+
+states := must(client.TicketStates.List(ctx))
+for _, state := range states.Items {
+	fmt.Println(state["id"], state["category"], state["archived"])
+}
+
+tickets := must(client.Tickets.List(ctx, gist.TicketListParams{
+	Kind:    "internal",
+	Page:    1,
+	PerPage: 50,
+	OrderBy: "updated_at",
+	Order:   "desc",
+}))
+for _, ticket := range tickets.Items {
+	fmt.Println(ticket["id"], ticket["title"])
+}
+next := must(tickets.NextPage(ctx))
+if next != nil {
+	fmt.Println(next.Items)
+}
+ticket := must(client.Tickets.Find(ctx, 7))
+```
+
+`TicketTypes.List` and `TicketStates.List` send `GET /ticket_types` and `GET /ticket_states` and return a `*gist.Page` whose records come from `ticket_types` or `ticket_states`, with empty `Pages` and no next page. `TicketTypeListParams.Archived: true` sends `archived=true` and selects archived types only; false or omitted selects active types. `TicketTypes.Find` needs `Archived: true` to find an archived type and otherwise returns `*gist.NotFoundError`. `TicketStates.List` always includes archived states. `Tickets.List` sends `GET /tickets` with `Kind` (`customer` or `internal`), `Page`, `PerPage` (default 50, maximum 150), `OrderBy` (`updated_at` or `created_at`), `Sort` (the `sort` alias; the server prefers it when both are sent), `Order` (`asc` or `desc`) and the opaque `StartingAfter` cursor; records come from `tickets` and metadata from `pages`. An empty result returns `{"tickets":{}}`, which becomes an empty `*gist.Page` with no next page. `NextPage` follows `pages.next` unchanged, preserving filters and opaque cursor suffixes such as `.bound` for ascending `updated_at`, and stops after an empty final page. `TicketTypes.Find` and `Tickets.Find` unwrap the `ticket_type` and `ticket` envelopes and return the complete record. Invalid kind or pagination values return HTTP 400 `*gist.BadRequestError`; missing, foreign or unavailable tickets return HTTP 404 `*gist.NotFoundError`. Ticket reads work with OAuth tokens carrying `read_tickets` or any API key with read access. Ticket search and write methods are not included yet.
+
 ## Assets
 
 ```go
@@ -802,7 +838,7 @@ The workspace comes from the authenticated credential; there is no public worksp
 
 ## Pagination
 
-List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds the object records. The typed pager iterates those objects. Use `Page.RawRecords()` for a shallow copy of the complete records array, including any unexpected scalar or null entries. `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}`) produces an empty page.
+List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds the object records. The typed pager iterates those objects. Use `Page.RawRecords()` for a shallow copy of the complete records array, including any unexpected scalar or null entries. `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `TicketTypes.List`, `TicketStates.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}`) produces an empty page.
 
 A page supports local access without I/O: `Len()`, `Empty()`, `At(index)`, `Records()` (a slice copy), `Items`, `Pages`, `HasNextPage()`, explicit `NextPage(ctx)`, and lazy pagers `Pager().Next(ctx)` (Go 1.22+) and `Page.All(ctx)`/`Pager().All(ctx)` (Go 1.23+).
 
@@ -963,7 +999,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (139 operations and 460 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (144 operations and 470 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

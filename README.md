@@ -1,8 +1,8 @@
 # gist-api-go
 
-A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, boards, roadmap, news, file uploads and ecommerce.
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, boards, roadmap, posts, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 179 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 183 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -152,6 +152,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create`, `IdeaIssues.Refresh` and `IdeaIssues.Unlink` need `write_ideas`, with `publish_feedback` also required for `Refresh`, `StatusEvent` and `Unlink` when the link controls sync; `IdeaIssues.Update` needs `publish_feedback`; `IdeaIssues.StatusEvent` requires a token from the linked provider application's Gist OAuth grant with `write_ideas`; read-only keys can list and search) | Yes |
 | `insights` (`Insights.List` and `Insights.Find` need `read_insights`; `Insights.Create` and `Insights.Update` need `write_insights`; read-only keys can list and find only; `Insights.Extract` and `Insights.Extraction` are API-key only with no OAuth scope, so OAuth tokens get 401) | Yes |
 | `boards`, `roadmap` (`Boards.List`, `Boards.Find`, `Roadmap.List` and `Roadmap.Find` need `read_ideas`; read-only keys can read) | Yes |
+| `posts` (`Posts.List`, `Posts.Find`, `Posts.Create` and `Posts.Update` need `publish_feedback`; API keys must be full workspace keys because read-only keys get 403 even on GET) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -1092,6 +1093,52 @@ fmt.Println(post["id"], post["title"], post["body_html"], post["board_id"], post
 
 `Roadmap.List` sends `GET /roadmap` with `RoadmapListParams` (`BoardID`, `Status`, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `roadmap` and metadata comes from `pages`. `BoardID` filters by board, `Status` filters by status, and filters are passed through without local business validation; malformed `board_id`, invalid `status` and unknown filters return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), while an unknown board returns an empty page. The live post records contain the public post `id`, `title`, `body_html`, `board_id`, `status`, `votes` and `published_at` and preserve unknown fields. `total_count` stays on the wire, server next links retain filters and paging, and `NextPage`/`Pager` fetch lazily without prefetching. `Roadmap.Find` sends `GET /roadmap/:post_id` using the public post ID (not the idea ID), validates `post_id` locally before any request, percent-encodes it once and returns the unwrapped `post` map. Missing, draft, unpublished, paused or out-of-window posts return HTTP 404 `*gist.NotFoundError` with `Couldn't find Public_roadmap` without a draft lookup or fallback to `/posts`. Both methods require OAuth `read_ideas` or a workspace API key; read-only keys may read, missing scope or permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`, and both GETs follow the shared GET retry rules.
 
+## Posts and drafts
+
+```go
+// List private Feedback posts filtered by state and idea ID.
+posts := must(client.Posts.List(ctx, gist.PostListParams{
+	State:   "draft",
+	IdeaID:  42,
+	Page:    1,
+	PerPage: 20,
+}))
+for _, post := range posts.Items {
+	fmt.Println(post["id"], post["idea_id"], post["state"], post["version"])
+}
+fmt.Println(posts.Pages, posts.HasNextPage())
+
+// Find one private post; draft and live payloads stay as separate objects.
+draft := must(client.Posts.Find(ctx, 7))
+payload, _ := draft["draft"].(map[string]any)
+fmt.Println(draft["state"], draft["version"], payload["title"], draft["live"])
+
+// Create a draft from a visible idea ID. A duplicate conflicts and never updates.
+created := must(client.Posts.Create(ctx, gist.PostParams{IdeaID: 42}))
+fmt.Println(created["id"], created["state"], created["idea_id"])
+
+// Update replaces the complete draft with the caller's version.
+// Extra preserves explicit JSON null board_id and assignee_id.
+updated := must(client.Posts.Update(ctx, 7, gist.PostParams{
+	Title:    "Export filtered reports",
+	BodyHTML: "<p>Download the selected rows.</p>",
+	Version:  2,
+	Extra:    gist.Extra{"board_id": nil, "assignee_id": nil},
+}))
+updatedDraft, _ := updated["draft"].(map[string]any)
+fmt.Println(updated["version"], updatedDraft["board_id"], updatedDraft["assignee_id"])
+```
+
+`Posts.List` sends `GET /posts` with `PostListParams` (`State` (`draft`, `published` or `unpublished`), `IdeaID`, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `posts` and metadata from `pages`. `total_count` stays on the wire and is not a `Page` field or reader. Unknown filters, invalid state, malformed `idea_id` or malformed paging return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), while an unknown positive `idea_id` returns an empty page. Server `pages.next` links preserve `state` and `idea_id` filters, omit credentials and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching; repeated links stop iteration and foreign hosts resolve to the configured base URL.
+
+`Posts.Find` sends `GET /posts/:id`, validates and percent-encodes the `id` once as one path segment, and returns the unwrapped `post` map preserving the state (`draft`, `published` or `unpublished`), integer `version`, `status`, separate `draft` and `live` objects with `title`, `body_html`, `board_id` and `assignee_id` (including null values), `votes` and unknown fields. Missing, hidden or unavailable posts and absent Feedback portals return HTTP 404 `*gist.NotFoundError` with `Couldn't find Post`.
+
+`Posts.Create` sends `POST /posts` with flat `PostParams` (normally only `IdeaID`) and returns the unwrapped `post` envelope. A missing, invalid or extra attribute key returns HTTP 422 `*gist.UnprocessableEntityError`; a missing, foreign or hidden idea returns HTTP 404 `*gist.NotFoundError`; a second current post for the same idea returns plain `*gist.APIError` with status 409, code `not_valid`, field `post` and message `Feedback changed or already exists`, never an update.
+
+`Posts.Update` sends `PATCH /posts/:id` with the complete flat draft (`Title`, `BodyHTML`, `BoardID`, `AssigneeID`, `Version`; all five keys are required by the server) and returns the unwrapped updated `post`. `BoardID` and `AssigneeID` are nullable: pass `Extra: gist.Extra{"board_id": nil, "assignee_id": nil}` to send explicit JSON nulls and clear them; omitting fields or adding extra keys returns HTTP 422. A stale or mismatched version returns plain `*gist.APIError` with status 409, code `not_valid` and message `Feedback changed or already exists`. `Posts.Create` and `Posts.Update` retry 429 and pre-connection failures only and are never retried after uncertain delivery, read timeout, reset or 5xx. `Posts.List` and `Posts.Find` follow the shared GET retry rules.
+
+Every `Posts` operation, including `List` and `Find`, requires OAuth scope `publish_feedback` or a full workspace API key. Read-only API keys get HTTP 403 `*gist.PermissionError` even on GET (`Feedback access denied`) and `This API key is read only` on writes; OAuth tokens without `publish_feedback` get HTTP 403 `Feedback access denied`; missing or invalid credentials get HTTP 401 `*gist.AuthenticationError`. The SDK never publishes, previews, unpublishes, changes status, polls or chains a follow-up request.
+
 ## Assets
 
 ```go
@@ -1385,7 +1432,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (179 operations and 540 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (183 operations and 548 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

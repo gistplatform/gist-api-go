@@ -1399,6 +1399,128 @@ func ExampleRoadmap_Find() {
 	// Output: 7 Export filtered reports planned
 }
 
+func ExamplePosts_List() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		pageNumber := r.URL.Query().Get("page")
+		if r.Method != http.MethodGet || r.URL.Path != "/posts" ||
+			r.URL.Query().Get("state") != "draft" || r.URL.Query().Get("idea_id") != "42" ||
+			(pageNumber != "1" && pageNumber != "2") || r.URL.Query().Get("per_page") != "1" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if pageNumber == "2" {
+			exampleJSON(w, http.StatusOK, `{"posts":[{"id":9,"idea_id":58,"state":"draft","version":2}],"total_count":2,"pages":{}}`)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"posts":[{"id":7,"idea_id":42,"state":"draft","version":2}],"total_count":2,"pages":{"next":"/posts?idea_id=42&page=2&per_page=1&state=draft"}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	page, err := client.Posts.List(ctx, gist.PostListParams{
+		State:   "draft",
+		IdeaID:  42,
+		Page:    1,
+		PerPage: 1,
+	})
+	if err != nil {
+		panic(err)
+	}
+	next, err := page.NextPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.At(0)["id"], next.At(0)["id"], next.HasNextPage())
+	// Output: 7 9 false
+}
+
+func ExamplePosts_Find() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/posts/7" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"post":{"id":7,"idea_id":42,"state":"draft","version":2,"status":"planned","draft":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"live":null,"votes":12}}`)
+	})
+	defer closeServer()
+
+	found, err := client.Posts.Find(context.Background(), 7)
+	if err != nil {
+		panic(err)
+	}
+	draft, _ := found["draft"].(map[string]any)
+	fmt.Println(found["state"], found["version"], draft["title"], found["live"])
+	// Output: draft 2 Export filtered report <nil>
+}
+
+func ExamplePosts_Create() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/posts" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body) != 1 || body["idea_id"] != json.Number("42") {
+			http.Error(w, "unexpected create body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"post":{"id":7,"idea_id":42,"state":"draft","version":2,"status":"planned","draft":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"live":null,"votes":12}}`)
+	})
+	defer closeServer()
+
+	created, err := client.Posts.Create(context.Background(), gist.PostParams{IdeaID: 42})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(created["id"], created["state"], created["idea_id"])
+	// Output: 7 draft 42
+}
+
+func ExamplePosts_Update() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/posts/7" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		board, hasBoard := body["board_id"]
+		assignee, hasAssignee := body["assignee_id"]
+		if len(body) != 5 || body["title"] != "Export filtered reports" ||
+			body["body_html"] != "<p>Download the selected rows.</p>" ||
+			body["version"] != json.Number("2") || !hasBoard || board != nil || !hasAssignee || assignee != nil {
+			http.Error(w, "expected explicit null board_id and assignee_id", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"post":{"id":7,"idea_id":42,"state":"draft","version":3,"status":"planned","draft":{"title":"Export filtered reports","body_html":"<p>Download the selected rows.</p>","board_id":null,"assignee_id":null},"live":null,"votes":12}}`)
+	})
+	defer closeServer()
+
+	updated, err := client.Posts.Update(context.Background(), 7, gist.PostParams{
+		Title:    "Export filtered reports",
+		BodyHTML: "<p>Download the selected rows.</p>",
+		Version:  2,
+		Extra:    gist.Extra{"board_id": nil, "assignee_id": nil},
+	})
+	if err != nil {
+		panic(err)
+	}
+	draft, _ := updated["draft"].(map[string]any)
+	fmt.Println(updated["version"], draft["board_id"], draft["assignee_id"])
+	// Output: 3 <nil> <nil>
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

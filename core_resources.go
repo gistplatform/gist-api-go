@@ -95,6 +95,9 @@ type Boards struct{ coreResource }
 // Roadmap is the public roadmap resource.
 type Roadmap struct{ coreResource }
 
+// Posts is the private Feedback posts resource.
+type Posts struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

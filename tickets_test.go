@@ -837,3 +837,555 @@ func TestTicketSearchFailuresAndTransport(t *testing.T) {
 		}
 	})
 }
+
+const createdCustomerTicketJSON = `{"id":7,"number":42,"kind":"customer","title":"Refund","description":"Charged twice","ticket_type":{"id":9,"name":"Refund request","icon":"refund"},"ticket_state":{"id":3,"category":"submitted","team_label":"New","customer_label":"Received"},"fields":{"14":"Size","15":true},"contact":{"id":42,"email":"ada@example.com"},"company_id":12,"team_assigned_id":null,"teammate_assigned_id":5,"open":true,"state":"open","conversation_id":101,"linked_conversation_id":null,"shared":false,"unknown_provider":{"destination":"kept"}}`
+
+const internalTicketJSON = `{"id":8,"number":43,"kind":"internal","title":"Stock","team_assigned_id":6,"teammate_assigned_id":5}`
+
+const nullTeamTicketJSON = `{"id":9,"number":44,"kind":"internal","title":"Stock","team_assigned_id":null,"teammate_assigned_id":5}`
+
+const followUpTicketJSON = `{"id":10,"number":45,"kind":"customer","title":"Follow up","team_assigned_id":null,"teammate_assigned_id":null}`
+
+const convertedTicketJSON = `{"id":7,"number":42,"kind":"customer","title":"Charged twice","conversation_id":42,"team_assigned_id":null,"teammate_assigned_id":null,"unknown_field":{"retained":true}}`
+
+const updatedTicketJSON = `{"id":7,"number":42,"kind":"internal","title":"Recount","description":null,"company_id":12,"fields":{"14":"Billing","15":null,"16":3,"17":false},"unknown_field":{"retained":true}}`
+
+func TestRES341(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusCreated, `{"ticket":`+createdCustomerTicketJSON+`}`)
+	})
+	client := mustNewClient(t, server.URL())
+	fields := map[string]any{"14": "Size", "15": true}
+	got, err := client.Tickets.Create(context.Background(), gist.TicketParams{
+		TicketTypeID:      9,
+		TicketStateID:     3,
+		CompanyID:         12,
+		Title:             "Refund",
+		Description:       contentString("Charged twice"),
+		Fields:            fields,
+		SkipNotifications: contentBool(false),
+		Contact:           map[string]any{"email": "ada@example.com"},
+		Message:           map[string]any{"body": "I was charged twice", "from": map[string]any{"type": "contact"}},
+		TeammateID:        5,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	assertMapJSON(t, got, createdCustomerTicketJSON)
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPost || request.RequestURI != "/tickets" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{
+		"ticket_type_id":9,
+		"ticket_state_id":3,
+		"company_id":12,
+		"title":"Refund",
+		"description":"Charged twice",
+		"fields":{"14":"Size","15":true},
+		"skip_notifications":false,
+		"contact":{"email":"ada@example.com"},
+		"message":{"body":"I was charged twice","from":{"type":"contact"}},
+		"teammate_id":5
+	}`)
+	assertMapJSON(t, fields, `{"14":"Size","15":true}`)
+}
+
+func TestRES342(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		switch index {
+		case 0:
+			writeJSONBody(w, http.StatusCreated, `{"ticket":`+internalTicketJSON+`}`)
+		case 1:
+			writeJSONBody(w, http.StatusCreated, `{"ticket":`+nullTeamTicketJSON+`}`)
+		default:
+			writeJSONBody(w, http.StatusCreated, `{"ticket":`+followUpTicketJSON+`}`)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	contact := map[string]any{"id": 42}
+	from := map[string]any{"type": "bot"}
+	first, err := client.Tickets.Create(ctx, gist.TicketParams{
+		TicketTypeID:       10,
+		Title:              "Stock",
+		Contact:            contact,
+		ConversationID:     77,
+		TeammateAssignedID: 5,
+		From:               from,
+	})
+	if err != nil {
+		t.Fatalf("Create omitted team: %v", err)
+	}
+	explicitNull := gist.Extra{"team_assigned_id": nil}
+	second, err := client.Tickets.Create(ctx, gist.TicketParams{
+		TicketTypeID:       10,
+		Title:              "Stock",
+		Contact:            contact,
+		ConversationID:     77,
+		TeammateAssignedID: 5,
+		From:               from,
+		Extra:              explicitNull,
+	})
+	if err != nil {
+		t.Fatalf("Create explicit null team: %v", err)
+	}
+	message := map[string]any{"body": "We are on it", "from": map[string]any{"type": "teammate", "email": "ada@example.com"}}
+	third, err := client.Tickets.Create(ctx, gist.TicketParams{
+		TicketTypeID:      9,
+		Title:             "Follow up",
+		Contact:           map[string]any{"user_id": "buyer-1"},
+		Message:           message,
+		Email:             "ada@example.com",
+		SkipNotifications: contentBool(false),
+	})
+	if err != nil {
+		t.Fatalf("Create customer teammate message: %v", err)
+	}
+	assertMapJSON(t, first, internalTicketJSON)
+	assertEqual(t, first["team_assigned_id"], jsonNumber("6"))
+	assertMapJSON(t, second, nullTeamTicketJSON)
+	if value, exists := second["team_assigned_id"]; !exists || value != nil {
+		t.Fatalf("explicit null team=%#v exists=%t, want explicit null", value, exists)
+	}
+	assertMapJSON(t, third, followUpTicketJSON)
+	requests := server.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("requests=%d, want 3", len(requests))
+	}
+	wantBodies := []string{
+		`{"ticket_type_id":10,"title":"Stock","contact":{"id":42},"conversation_id":77,"teammate_assigned_id":5,"from":{"type":"bot"}}`,
+		`{"ticket_type_id":10,"title":"Stock","contact":{"id":42},"conversation_id":77,"team_assigned_id":null,"teammate_assigned_id":5,"from":{"type":"bot"}}`,
+		`{"ticket_type_id":9,"title":"Follow up","contact":{"user_id":"buyer-1"},"message":{"body":"We are on it","from":{"type":"teammate","email":"ada@example.com"}},"email":"ada@example.com","skip_notifications":false}`,
+	}
+	for i, request := range requests {
+		if request.Method != http.MethodPost || request.RequestURI != "/tickets" {
+			t.Fatalf("request %d=%#v", i, request)
+		}
+		if request.Header.Get("Authorization") != "Bearer tok" {
+			t.Fatalf("request %d Authorization=%q", i, request.Header.Get("Authorization"))
+		}
+		contentAssertJSONBody(t, request, wantBodies[i])
+	}
+	assertEqual(t, contact, map[string]any{"id": 42})
+	assertEqual(t, from, map[string]any{"type": "bot"})
+	assertMapJSON(t, message, `{"body":"We are on it","from":{"type":"teammate","email":"ada@example.com"}}`)
+	if value, exists := explicitNull["team_assigned_id"]; !exists || value != nil {
+		t.Fatalf("caller extra mutated: %#v", explicitNull)
+	}
+}
+
+func TestRES343(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusCreated, `{"ticket":`+convertedTicketJSON+`}`)
+	})
+	client := mustNewClient(t, server.URL())
+	got, err := client.Conversations.ConvertToTicket(context.Background(), 42, gist.TicketParams{
+		TicketTypeID:      9,
+		Title:             "Charged twice",
+		SkipNotifications: contentBool(false),
+		TeammateID:        5,
+	})
+	if err != nil {
+		t.Fatalf("ConvertToTicket: %v", err)
+	}
+	assertMapJSON(t, got, convertedTicketJSON)
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPost || request.RequestURI != "/conversations/42/convert" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"ticket_type_id":9,"title":"Charged twice","skip_notifications":false,"teammate_id":5}`)
+}
+
+func TestRES344(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusCreated, `{"ticket":`+convertedTicketJSON+`}`)
+			return
+		}
+		writeJSONBody(w, http.StatusConflict, `{"ticket":`+convertedTicketJSON+`}`)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	first, err := client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{TicketTypeID: 9})
+	if err != nil {
+		t.Fatalf("first ConvertToTicket: %v", err)
+	}
+	assertMapJSON(t, first, convertedTicketJSON)
+	_, err = client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{TicketTypeID: 9})
+	apiErr, ok := err.(*gist.APIError)
+	if !ok {
+		t.Fatalf("second ConvertToTicket got %T: %v, want plain *gist.APIError", err, err)
+	}
+	if apiErr.Status != http.StatusConflict || apiErr.Message != "HTTP 409" {
+		t.Fatalf("status=%d message=%q, want 409 HTTP 409", apiErr.Status, apiErr.Message)
+	}
+	assertMapJSON(t, decodeBodyJSON(t, []byte(apiErr.Body)), `{"ticket":`+convertedTicketJSON+`}`)
+	requests := server.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests=%d, want 2", len(requests))
+	}
+	for i, request := range requests {
+		if request.Method != http.MethodPost || request.RequestURI != "/conversations/42/convert" {
+			t.Fatalf("request %d=%#v", i, request)
+		}
+		if request.Header.Get("Authorization") != "Bearer tok" {
+			t.Fatalf("request %d Authorization=%q", i, request.Header.Get("Authorization"))
+		}
+		contentAssertJSONBody(t, request, `{"ticket_type_id":9}`)
+	}
+}
+
+func TestRES345(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"ticket":`+updatedTicketJSON+`}`)
+	})
+	client := mustNewClient(t, server.URL())
+	got, err := client.Tickets.Update(context.Background(), 7, gist.TicketParams{
+		Title:         "Recount",
+		CompanyID:     12,
+		TicketStateID: 3,
+		TicketTypeID:  9,
+		From:          map[string]any{"type": "bot"},
+		Extra:         gist.Extra{"description": nil},
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertMapJSON(t, got, updatedTicketJSON)
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPatch || request.RequestURI != "/tickets/7" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{
+		"title":"Recount",
+		"description":null,
+		"company_id":12,
+		"ticket_state_id":3,
+		"ticket_type_id":9,
+		"from":{"type":"bot"}
+	}`)
+}
+
+func TestRES346(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"ticket":`+updatedTicketJSON+`}`)
+	})
+	client := mustNewClient(t, server.URL())
+	fields := map[string]any{"14": "Billing", "15": nil, "16": 3, "17": false}
+	got, err := client.Tickets.Update(context.Background(), 7, gist.TicketParams{
+		Title:             "Recount",
+		Fields:            fields,
+		SkipNotifications: contentBool(false),
+		From:              map[string]any{"type": "teammate", "teammate_id": 5},
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertMapJSON(t, got, updatedTicketJSON)
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPatch || request.RequestURI != "/tickets/7" {
+		t.Fatalf("request=%#v", request)
+	}
+	contentAssertJSONBody(t, request, `{
+		"title":"Recount",
+		"fields":{"14":"Billing","15":null,"16":3,"17":false},
+		"skip_notifications":false,
+		"from":{"type":"teammate","teammate_id":5}
+	}`)
+	body := decodeBodyJSON(t, request.Body).(map[string]any)
+	for _, forbidden := range []string{"contact", "message", "conversation_id", "team_assigned_id", "teammate_assigned_id"} {
+		if _, exists := body[forbidden]; exists {
+			t.Fatalf("update added forbidden key %q: %#v", forbidden, body)
+		}
+	}
+	assertEqual(t, fields, map[string]any{"14": "Billing", "15": nil, "16": 3, "17": false})
+}
+
+func TestTicketWritesLocalValidationAndErrors(t *testing.T) {
+	t.Run("invalid ids do not dispatch", func(t *testing.T) {
+		server := contentNoRequestServer(t)
+		client := mustNewClient(t, server.URL())
+		ctx := context.Background()
+		for _, invalid := range []any{nil, "", " ", ".", ".."} {
+			message := "id is required"
+			if invalid == "." || invalid == ".." {
+				message = "id is invalid"
+			}
+			_, err := client.Tickets.Update(ctx, invalid, gist.TicketParams{Title: "Changed"})
+			requireArgError(t, err, message)
+			conversationMessage := "conversation_id is required"
+			if invalid == "." || invalid == ".." {
+				conversationMessage = "conversation_id is invalid"
+			}
+			_, err = client.Conversations.ConvertToTicket(ctx, invalid, gist.TicketParams{TicketTypeID: 9})
+			requireArgError(t, err, conversationMessage)
+		}
+		if server.Count() != 0 {
+			t.Fatalf("requests=%d, want 0", server.Count())
+		}
+	})
+
+	t.Run("path ids encode once", func(t *testing.T) {
+		server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, http.StatusOK, `{"ticket":{"id":7}}`)
+		})
+		client := mustNewClient(t, server.URL())
+		ctx := context.Background()
+		if _, err := client.Tickets.Update(ctx, "a.b/c", gist.TicketParams{Title: "Changed"}); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if _, err := client.Conversations.ConvertToTicket(ctx, "a.b/c", gist.TicketParams{TicketTypeID: 9}); err != nil {
+			t.Fatalf("ConvertToTicket: %v", err)
+		}
+		requests := server.Requests()
+		if len(requests) != 2 {
+			t.Fatalf("requests=%d, want 2", len(requests))
+		}
+		want := []struct {
+			method string
+			uri    string
+		}{
+			{http.MethodPatch, "/tickets/a%2Eb%2Fc"},
+			{http.MethodPost, "/conversations/a%2Eb%2Fc/convert"},
+		}
+		for i, request := range requests {
+			if request.Method != want[i].method || request.RequestURI != want[i].uri {
+				t.Fatalf("request %d=%#v, want %s %s", i, request, want[i].method, want[i].uri)
+			}
+		}
+	})
+
+	t.Run("mapped validation and scope denial", func(t *testing.T) {
+		pause := &pauseRecorder{}
+		server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+			switch index {
+			case 0:
+				writeJSONBody(w, http.StatusUnprocessableEntity, `{"errors":[{"code":"not_valid","field":"title","value":null,"message":"Enter a title."}]}`)
+			case 1:
+				writeJSONBody(w, http.StatusForbidden, `{"errors":[{"code":"action_forbidden","message":"Forbidden"}]}`)
+			case 2:
+				writeJSONBody(w, http.StatusUnprocessableEntity, `{"errors":[{"code":"not_valid","field":"contact","value":null,"message":"Unknown field contact"}]}`)
+			case 3:
+				writeJSONBody(w, http.StatusForbidden, `{"errors":[{"code":"action_forbidden","message":"Forbidden"}]}`)
+			case 4:
+				writeJSONBody(w, http.StatusUnprocessableEntity, `{"errors":[{"code":"not_valid","field":"message","value":null,"message":"Unknown field message"}]}`)
+			default:
+				writeJSONBody(w, http.StatusForbidden, `{"errors":[{"code":"action_forbidden","message":"Forbidden"}]}`)
+			}
+		})
+		client := mustNewClient(t, server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+		ctx := context.Background()
+
+		_, err := client.Tickets.Create(ctx, gist.TicketParams{
+			TicketTypeID: 9, Title: "Refund", Contact: map[string]any{"id": 42},
+		})
+		var unprocessable *gist.UnprocessableEntityError
+		if !errors.As(err, &unprocessable) {
+			t.Fatalf("create validation got %T: %v, want UnprocessableEntityError", err, err)
+		}
+		if unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "not_valid" || unprocessable.Message != "Enter a title." {
+			t.Fatalf("create validation status=%d code=%#v message=%q", unprocessable.Status, unprocessable.Code, unprocessable.Message)
+		}
+		if len(unprocessable.Errors) != 1 || unprocessable.Errors[0]["field"] != "title" {
+			t.Fatalf("create validation errors=%#v", unprocessable.Errors)
+		}
+
+		_, err = client.Tickets.Create(ctx, gist.TicketParams{
+			TicketTypeID: 9, Title: "Denied", Contact: map[string]any{"id": 42},
+		})
+		var permission *gist.PermissionError
+		if !errors.As(err, &permission) {
+			t.Fatalf("create forbidden got %T: %v, want PermissionError", err, err)
+		}
+		if permission.Status != http.StatusForbidden || permission.Code != "action_forbidden" || permission.Message != "Forbidden" {
+			t.Fatalf("create forbidden status=%d code=%#v message=%q", permission.Status, permission.Code, permission.Message)
+		}
+
+		_, err = client.Tickets.Update(ctx, 7, gist.TicketParams{
+			Title: "Denied", Extra: gist.Extra{"contact": map[string]any{"id": 42}},
+		})
+		unprocessable = nil
+		if !errors.As(err, &unprocessable) {
+			t.Fatalf("update validation got %T: %v, want UnprocessableEntityError", err, err)
+		}
+		if unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "not_valid" || unprocessable.Message != "Unknown field contact" {
+			t.Fatalf("update validation status=%d code=%#v message=%q", unprocessable.Status, unprocessable.Code, unprocessable.Message)
+		}
+
+		_, err = client.Tickets.Update(ctx, 7, gist.TicketParams{Title: "Denied"})
+		permission = nil
+		if !errors.As(err, &permission) {
+			t.Fatalf("update forbidden got %T: %v, want PermissionError", err, err)
+		}
+		if permission.Status != http.StatusForbidden || permission.Message != "Forbidden" {
+			t.Fatalf("update forbidden status=%d message=%q", permission.Status, permission.Message)
+		}
+
+		_, err = client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{
+			TicketTypeID: 9, Extra: gist.Extra{"message": map[string]any{"body": "not allowed"}},
+		})
+		unprocessable = nil
+		if !errors.As(err, &unprocessable) {
+			t.Fatalf("convert validation got %T: %v, want UnprocessableEntityError", err, err)
+		}
+		if unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Message != "Unknown field message" {
+			t.Fatalf("convert validation status=%d message=%q", unprocessable.Status, unprocessable.Message)
+		}
+
+		_, err = client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{TicketTypeID: 9})
+		permission = nil
+		if !errors.As(err, &permission) {
+			t.Fatalf("convert forbidden got %T: %v, want PermissionError", err, err)
+		}
+		if permission.Status != http.StatusForbidden || permission.Message != "Forbidden" {
+			t.Fatalf("convert forbidden status=%d message=%q", permission.Status, permission.Message)
+		}
+
+		requests := server.Requests()
+		if len(requests) != 6 {
+			t.Fatalf("requests=%d, want 6: %#v", len(requests), requests)
+		}
+		want := []struct {
+			method string
+			uri    string
+			body   string
+		}{
+			{http.MethodPost, "/tickets", `{"ticket_type_id":9,"title":"Refund","contact":{"id":42}}`},
+			{http.MethodPost, "/tickets", `{"ticket_type_id":9,"title":"Denied","contact":{"id":42}}`},
+			{http.MethodPatch, "/tickets/7", `{"title":"Denied","contact":{"id":42}}`},
+			{http.MethodPatch, "/tickets/7", `{"title":"Denied"}`},
+			{http.MethodPost, "/conversations/42/convert", `{"ticket_type_id":9,"message":{"body":"not allowed"}}`},
+			{http.MethodPost, "/conversations/42/convert", `{"ticket_type_id":9}`},
+		}
+		for i, request := range requests {
+			if request.Method != want[i].method || request.RequestURI != want[i].uri {
+				t.Fatalf("request %d=%#v, want %s %s", i, request, want[i].method, want[i].uri)
+			}
+			if request.Header.Get("Authorization") != "Bearer tok" {
+				t.Fatalf("request %d Authorization=%q", i, request.Header.Get("Authorization"))
+			}
+			contentAssertJSONBody(t, request, want[i].body)
+		}
+		if len(pause.durations()) != 0 {
+			t.Fatalf("pauses=%v, want none", pause.durations())
+		}
+	})
+
+	t.Run("lost writes make one attempt with retries", func(t *testing.T) {
+		baseURL, accepts := startClosingServer(t)
+		pause := &pauseRecorder{}
+		client, err := gist.NewClient("tok", gist.WithBaseURL(baseURL), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+		ctx := context.Background()
+		calls := []struct {
+			name string
+			call func() (map[string]any, error)
+		}{
+			{
+				name: "create",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Create(ctx, gist.TicketParams{
+						TicketTypeID: 9, Title: "Lost", Contact: map[string]any{"id": 42},
+					})
+				},
+			},
+			{
+				name: "convert",
+				call: func() (map[string]any, error) {
+					return client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{TicketTypeID: 9})
+				},
+			},
+			{
+				name: "update",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Update(ctx, 8, gist.TicketParams{Title: "Lost"})
+				},
+			},
+		}
+		for index, tc := range calls {
+			_, err := tc.call()
+			var connErr *gist.ConnectionError
+			if !errors.As(err, &connErr) {
+				t.Fatalf("%s got %T: %v, want ConnectionError", tc.name, err, err)
+			}
+			if accepts() != index+1 {
+				t.Fatalf("%s connections=%d, want %d", tc.name, accepts(), index+1)
+			}
+		}
+		if len(pause.durations()) != 0 {
+			t.Fatalf("pauses=%v, want none", pause.durations())
+		}
+	})
+
+	t.Run("503 writes make one attempt with retries", func(t *testing.T) {
+		pause := &pauseRecorder{}
+		server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, http.StatusServiceUnavailable, `{"status":"error","errors":"Unavailable"}`)
+		})
+		client, err := gist.NewClient("tok", gist.WithBaseURL(server.URL()), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+		ctx := context.Background()
+		calls := []struct {
+			name string
+			call func() (map[string]any, error)
+		}{
+			{
+				name: "create",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Create(ctx, gist.TicketParams{
+						TicketTypeID: 9, Title: "Unavailable", Contact: map[string]any{"id": 42},
+					})
+				},
+			},
+			{
+				name: "convert",
+				call: func() (map[string]any, error) {
+					return client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{TicketTypeID: 9})
+				},
+			},
+			{
+				name: "update",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Update(ctx, 9, gist.TicketParams{Title: "Unavailable"})
+				},
+			},
+		}
+		for index, tc := range calls {
+			_, err := tc.call()
+			var serverErr *gist.ServerError
+			if !errors.As(err, &serverErr) {
+				t.Fatalf("%s got %T: %v, want ServerError", tc.name, err, err)
+			}
+			if serverErr.Status != http.StatusServiceUnavailable || serverErr.Message != "Unavailable" {
+				t.Fatalf("%s status=%d message=%q", tc.name, serverErr.Status, serverErr.Message)
+			}
+			if server.Count() != index+1 {
+				t.Fatalf("%s requests=%d, want %d", tc.name, server.Count(), index+1)
+			}
+		}
+		requests := server.Requests()
+		wantURIs := []string{"/tickets", "/conversations/42/convert", "/tickets/9"}
+		for i, request := range requests {
+			if request.RequestURI != wantURIs[i] {
+				t.Fatalf("request %d=%#v, want %s", i, request, wantURIs[i])
+			}
+		}
+		if len(pause.durations()) != 0 {
+			t.Fatalf("pauses=%v, want none", pause.durations())
+		}
+	})
+}

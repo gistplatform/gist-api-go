@@ -48,6 +48,51 @@ type TicketSearchParams struct {
 	Extra         Extra
 }
 
+// TicketParams are the open attributes for Tickets.Create, Tickets.Update and
+// Conversations.ConvertToTicket. Extra is merged first, typed fields override
+// it, and nested values are passed through literally. SkipNotifications is a
+// pointer so false is sent explicitly. Use Extra to send explicit JSON null,
+// such as {"team_assigned_id": nil} for an internal ticket with no team or
+// {"description": nil} to clear a description on update.
+type TicketParams struct {
+	TicketTypeID       any
+	TicketStateID      any
+	CompanyID          any
+	Title              string
+	Description        *string
+	Fields             map[string]any
+	SkipNotifications  *bool
+	Contact            map[string]any
+	Message            map[string]any
+	ConversationID     any
+	TeamAssignedID     any
+	TeammateAssignedID any
+	TeammateID         any
+	Email              string
+	From               map[string]any
+	Extra              Extra
+}
+
+func ticketBody(params TicketParams) map[string]any {
+	typed := make(map[string]any)
+	contentSetAny(typed, "ticket_type_id", params.TicketTypeID)
+	contentSetAny(typed, "ticket_state_id", params.TicketStateID)
+	contentSetAny(typed, "company_id", params.CompanyID)
+	crmAddString(typed, "title", params.Title)
+	contentSetString(typed, "description", params.Description)
+	contentSetMap(typed, "fields", params.Fields)
+	contentSetBool(typed, "skip_notifications", params.SkipNotifications)
+	contentSetMap(typed, "contact", params.Contact)
+	contentSetMap(typed, "message", params.Message)
+	contentSetAny(typed, "conversation_id", params.ConversationID)
+	contentSetAny(typed, "team_assigned_id", params.TeamAssignedID)
+	contentSetAny(typed, "teammate_assigned_id", params.TeammateAssignedID)
+	contentSetAny(typed, "teammate_id", params.TeammateID)
+	crmAddString(typed, "email", params.Email)
+	contentSetMap(typed, "from", params.From)
+	return mergeExtra(params.Extra, typed, nil)
+}
+
 func ticketTypeQuery(archived bool, extra Extra) map[string]any {
 	typed := make(map[string]any)
 	if archived {
@@ -205,4 +250,34 @@ func (t *Tickets) Find(ctx context.Context, id any) (map[string]any, error) {
 	}
 	spec := requestSpec{method: "GET", path: path}
 	return t.transport.objectRequest(ctx, spec, "ticket", true)
+}
+
+// Create calls POST /tickets and returns the unwrapped ticket object created
+// with HTTP 201. Customer tickets take Contact and Message; internal tickets
+// take ConversationID, TeamAssignedID and TeammateAssignedID. Writes are never
+// retried after an uncertain delivery.
+func (t *Tickets) Create(ctx context.Context, params TicketParams) (map[string]any, error) {
+	return t.writeObject(ctx, "POST", "/tickets", ticketBody(params), "ticket", true)
+}
+
+// Update calls PATCH /tickets/:id and returns the unwrapped updated ticket.
+// Use Extra with a nil value for explicit null clears such as description.
+func (t *Tickets) Update(ctx context.Context, id any, params TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "id", value: id})
+	if err != nil {
+		return nil, err
+	}
+	return t.writeObject(ctx, "PATCH", path, ticketBody(params), "ticket", true)
+}
+
+// ConvertToTicket calls POST /conversations/:conversation_id/convert and
+// returns the unwrapped ticket object created with HTTP 201. A duplicate
+// conversion returns a plain *APIError with status 409 and the existing ticket
+// in its Body; it is never replayed automatically.
+func (c *Conversations) ConvertToTicket(ctx context.Context, conversationID any, params TicketParams) (map[string]any, error) {
+	path, err := requirePath("/conversations", pathID{name: "conversation_id", value: conversationID})
+	if err != nil {
+		return nil, err
+	}
+	return c.writeObject(ctx, "POST", path+"/convert", ticketBody(params), "ticket", true)
 }

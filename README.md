@@ -2,7 +2,7 @@
 
 A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 145 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 148 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -143,11 +143,11 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | Resource | OAuth token |
 | --- | --- |
 | `contacts` (except `batch_status`, `companies`, `add_company`, `remove_company`) | Yes |
-| `conversations` (including `search`) | Yes |
+| `conversations` (including `search`; `ConvertToTicket` also needs `write_tickets`) | Yes |
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
-| `ticket_types`, `ticket_states`, `tickets` (including `search`) | Yes, with `read_tickets` |
+| `ticket_types`, `ticket_states`, `tickets` (reads with `read_tickets`; writes with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -259,7 +259,7 @@ must(client.Conversations.Tag(ctx, id, gist.ConversationParams{MessageID: 500, T
 must(client.Conversations.Untag(ctx, id, gist.ConversationParams{MessageID: 500, TagID: 12}))
 ```
 
-Use literal map key `"from"` for sender and actor maps; there is no reserved-key alias in Go. `Conversations.Unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's input. `Conversations.Untag` sends a `DELETE` with a JSON body and `Content-Type: application/json`. `Conversations.Update` accepts `State`, `Status`, `SnoozeUntil`, `Title`, `CustomProperties`, `TeammateID`, `Email`, `Type` and `Extra`; include an actor teammate or bot when changing state. `Conversations.Search` and `Tickets.Search` are POST searches allowed for read-only API keys.
+Use literal map key `"from"` for sender and actor maps; there is no reserved-key alias in Go. `Conversations.Unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's input. `Conversations.Untag` sends a `DELETE` with a JSON body and `Content-Type: application/json`. `Conversations.Update` accepts `State`, `Status`, `SnoozeUntil`, `Title`, `CustomProperties`, `TeammateID`, `Email`, `Type` and `Extra`; include an actor teammate or bot when changing state. `Conversations.Search` and `Tickets.Search` are POST searches allowed for read-only API keys. `Conversations.ConvertToTicket` requires `write_tickets` and `write_conversations` and returns the unwrapped ticket; see [Tickets](#tickets).
 
 ### Search
 
@@ -727,11 +727,51 @@ if found.HasNextPage() {
 }
 emptySearch := must(client.Tickets.Search(ctx, nil))
 fmt.Println(emptySearch.Empty())
+
+// Create customer and internal tickets. Customer creation and conversion
+// need write_conversations as well as write_tickets.
+customerTicket := must(client.Tickets.Create(ctx, gist.TicketParams{
+	TicketTypeID:      9,
+	Title:             "Refund",
+	Description:       ptr("Charged twice"),
+	Fields:            map[string]any{"14": "Size", "15": true},
+	SkipNotifications: ptr(false),
+	Contact:           map[string]any{"email": "ada@example.com"},
+	Message:           map[string]any{"body": "I was charged twice", "from": map[string]any{"type": "contact"}},
+	TeammateID:        5,
+}))
+internalTicket := must(client.Tickets.Create(ctx, gist.TicketParams{
+	TicketTypeID: 10, Title: "Stock", Contact: map[string]any{"id": 42},
+	ConversationID: 77, TeammateAssignedID: 5, From: map[string]any{"type": "bot"},
+}))
+noTeamTicket := must(client.Tickets.Create(ctx, gist.TicketParams{
+	TicketTypeID: 10, Title: "Stock", Contact: map[string]any{"id": 42},
+	ConversationID: 77, TeammateAssignedID: 5, From: map[string]any{"type": "bot"},
+	Extra: gist.Extra{"team_assigned_id": nil},
+}))
+
+// Convert a conversation to a ticket. A duplicate returns a plain *gist.APIError
+// with status 409 and the existing ticket under "ticket" in its Body.
+converted := must(client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{
+	TicketTypeID: 9, SkipNotifications: ptr(false), TeammateID: 5,
+}))
+
+// Update a ticket; Extra with a nil value sends explicit null clears.
+updated := must(client.Tickets.Update(ctx, 7, gist.TicketParams{
+	Title:             "Recount",
+	Fields:            map[string]any{"14": "Billing", "15": nil, "16": 3, "17": false},
+	SkipNotifications: ptr(false),
+	From:              map[string]any{"type": "teammate", "teammate_id": 5},
+	Extra:             gist.Extra{"description": nil},
+}))
+fmt.Println(customerTicket["id"], internalTicket["id"], noTeamTicket["id"], converted["id"], updated["id"])
 ```
 
 `TicketTypes.List` and `TicketStates.List` send `GET /ticket_types` and `GET /ticket_states` and return a `*gist.Page` whose records come from `ticket_types` or `ticket_states`, with empty `Pages` and no next page. `TicketTypeListParams.Archived: true` sends `archived=true` and selects archived types only; false or omitted selects active types. `TicketTypes.Find` needs `Archived: true` to find an archived type and otherwise returns `*gist.NotFoundError`. `TicketStates.List` always includes archived states. `Tickets.List` sends `GET /tickets` with `Kind` (`customer` or `internal`), `Page`, `PerPage` (default 50, maximum 150), `OrderBy` (`updated_at` or `created_at`), `Sort` (the `sort` alias; the server prefers it when both are sent), `Order` (`asc` or `desc`) and the opaque `StartingAfter` cursor; records come from `tickets` and metadata from `pages`. An empty result returns `{"tickets":{}}`, which becomes an empty `*gist.Page` with no next page. `NextPage` follows `pages.next` unchanged, preserving filters and opaque cursor suffixes such as `.bound` for ascending `updated_at`, and stops after an empty final page. `TicketTypes.Find` and `Tickets.Find` unwrap the `ticket_type` and `ticket` envelopes and return the complete record.
 
-`Tickets.Search(ctx, filterQuery, params...)` sends `POST /tickets/search` with a JSON body that always contains `filter_query`; a nil `filterQuery` becomes `[]`, and the body is snapshotted so caller mutations after the call do not change later pages. Paging and time options (`Page`, `PerPage` maximum 150, `Order`, `OrderBy`, `Sort`, `StartingAfter`, `CreatedSince`, `UpdatedSince`, `Extra`) go in the query string, and `created_since` and `updated_since` are Unix timestamps in integer seconds. `NextPage` and `Pager` re-POST the exact original body to the link's path and query, never GET, preserving query filters and opaque cursor suffixes such as `.bound`; lazy paging stops when a next link repeats, and an empty `{"tickets":{}}` response ends iteration. POST search is not retried after a 503. Invalid filter_query, pagination, cursor or time filters return HTTP 400 `*gist.BadRequestError`; missing, foreign or unavailable tickets return HTTP 404 `*gist.NotFoundError`. Ticket endpoints require OAuth `read_tickets` or a workspace API key; `Tickets.Search` is allowlisted for read-only API keys. Ticket writes are not included yet.
+`Tickets.Search(ctx, filterQuery, params...)` sends `POST /tickets/search` with a JSON body that always contains `filter_query`; a nil `filterQuery` becomes `[]`, and the body is snapshotted so caller mutations after the call do not change later pages. Paging and time options (`Page`, `PerPage` maximum 150, `Order`, `OrderBy`, `Sort`, `StartingAfter`, `CreatedSince`, `UpdatedSince`, `Extra`) go in the query string, and `created_since` and `updated_since` are Unix timestamps in integer seconds. `NextPage` and `Pager` re-POST the exact original body to the link's path and query, never GET, preserving query filters and opaque cursor suffixes such as `.bound`; lazy paging stops when a next link repeats, and an empty `{"tickets":{}}` response ends iteration. POST search is not retried after a 503. Invalid filter_query, pagination, cursor or time filters return HTTP 400 `*gist.BadRequestError`; missing, foreign or unavailable tickets return HTTP 404 `*gist.NotFoundError`. Ticket endpoints require OAuth `read_tickets` for reads and `write_tickets` for writes, or a workspace API key; `Tickets.Search` is allowlisted for read-only API keys.
+
+`Tickets.Create` sends `POST /tickets`, `Conversations.ConvertToTicket` sends `POST /conversations/:conversation_id/convert` and `Tickets.Update` sends `PATCH /tickets/:id`, all as JSON with no query string, returning the unwrapped `ticket` envelope (HTTP 201 for create and convert, HTTP 200 for update) and preserving unknown ticket fields. `TicketParams` carries `TicketTypeID`, `TicketStateID`, `CompanyID`, `Title`, `Description` (`*string`), `Fields`, `SkipNotifications` (`*bool`, so `false` is sent explicitly), `Contact`, `Message`, `ConversationID`, `TeamAssignedID`, `TeammateAssignedID`, `TeammateID`, `Email`, `From` and `Extra`; nested maps and custom field values pass through unchanged and caller inputs are never mutated. Customer creation takes `Contact` with one of `id`, `user_id` or `email` and `Message` with `body` and `from`; internal creation takes `ConversationID`, `TeamAssignedID` and `TeammateAssignedID`, where omitting `TeamAssignedID` uses the ticket type's default team and `Extra: gist.Extra{"team_assigned_id": nil}` sends explicit null for no team. `Tickets.Update` forwards only the supplied keys; use `Extra` with a nil value for explicit null clears such as `description` or `company_id`. `Tickets.Update` and `Conversations.ConvertToTicket` validate their path IDs locally before any request; invalid or forbidden keys are left to the server, which rejects them with HTTP 422 `*gist.UnprocessableEntityError`. A duplicate conversion returns a plain `*gist.APIError` with status 409 and the existing ticket under `"ticket"` in its raw `Body`; every call is an explicit request, never replayed. Customer `Tickets.Create` and `Conversations.ConvertToTicket` also require `write_conversations` for OAuth tokens; read-only API keys receive HTTP 403 `*gist.PermissionError` on all writes. Writes are never retried after an uncertain delivery, read timeout, reset, 503 or other 5xx; local validation and server validation failures such as 400, 403, 404, 409 and 422 are raised with their typed error classes.
 
 ## Assets
 
@@ -1026,7 +1066,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (145 operations and 472 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (148 operations and 478 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

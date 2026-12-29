@@ -303,6 +303,109 @@ func ExampleTickets_Search() {
 	// Output: 7 8
 }
 
+func ExampleTickets_Create() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/tickets" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["ticket_type_id"] == nil || body["title"] != "Refund" || body["skip_notifications"] != false {
+			http.Error(w, "unexpected ticket body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusCreated, `{"ticket":{"id":7,"kind":"customer","title":"Refund"}}`)
+	})
+	defer closeServer()
+	description := "Charged twice"
+	skipNotifications := false
+
+	ticket, err := client.Tickets.Create(context.Background(), gist.TicketParams{
+		TicketTypeID:      9,
+		Title:             "Refund",
+		Description:       &description,
+		Fields:            map[string]any{"14": "Size", "15": true},
+		SkipNotifications: &skipNotifications,
+		Contact:           map[string]any{"email": "ada@example.com"},
+		Message:           map[string]any{"body": "I was charged twice", "from": map[string]any{"type": "contact"}},
+		TeammateID:        5,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["id"], ticket["title"])
+	// Output: 7 Refund
+}
+
+func ExampleConversations_ConvertToTicket() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/conversations/42/convert" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["ticket_type_id"] == nil || body["skip_notifications"] != false {
+			http.Error(w, "unexpected conversion body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusCreated, `{"ticket":{"id":9,"kind":"customer","title":"Charged twice"}}`)
+	})
+	defer closeServer()
+	skipNotifications := false
+
+	ticket, err := client.Conversations.ConvertToTicket(context.Background(), 42, gist.TicketParams{
+		TicketTypeID:      9,
+		Title:             "Charged twice",
+		SkipNotifications: &skipNotifications,
+		TeammateID:        5,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["id"], ticket["title"])
+	// Output: 9 Charged twice
+}
+
+func ExampleTickets_Update() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/tickets/7" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		description, hasDescription := body["description"]
+		if body["title"] != "Recount" || !hasDescription || description != nil {
+			http.Error(w, "expected explicit null description", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ticket":{"id":7,"title":"Recount"}}`)
+	})
+	defer closeServer()
+
+	ticket, err := client.Tickets.Update(context.Background(), 7, gist.TicketParams{
+		Title:  "Recount",
+		Fields: map[string]any{"14": "Billing", "15": nil, "16": 3, "17": false},
+		Extra:  gist.Extra{"description": nil},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["id"], ticket["title"])
+	// Output: 7 Recount
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

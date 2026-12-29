@@ -50,6 +50,20 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 		{"tickets.list", func() error { _, err := client.Tickets.List(ctx); return err }},
 		{"tickets.find", func() error { _, err := client.Tickets.Find(ctx, 7); return err }},
 		{"tickets.search", func() error { _, err := client.Tickets.Search(ctx, nil); return err }},
+		{"tickets.create", func() error {
+			_, err := client.Tickets.Create(ctx, gist.TicketParams{
+				TicketTypeID: 9, Title: "Refund", Contact: map[string]any{"id": 42},
+			})
+			return err
+		}},
+		{"conversations.convert_to_ticket", func() error {
+			_, err := client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{TicketTypeID: 9})
+			return err
+		}},
+		{"tickets.update", func() error {
+			_, err := client.Tickets.Update(ctx, 7, gist.TicketParams{Title: "Recount"})
+			return err
+		}},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

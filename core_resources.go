@@ -77,7 +77,7 @@ type TicketTypes struct{ coreResource }
 // TicketStates is the ticket states resource.
 type TicketStates struct{ coreResource }
 
-// Tickets is the tickets read resource.
+// Tickets is the tickets resource.
 type Tickets struct{ coreResource }
 
 // Assets is the assets resource.

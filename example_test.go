@@ -1307,6 +1307,98 @@ func ExampleInsights_Extraction() {
 	// Output: completed 1
 }
 
+func ExampleBoards_List() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/boards" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			exampleJSON(w, http.StatusOK, `{"boards":[{"id":4,"name":"Integrations"}],"total_count":2,"pages":{}}`)
+			return
+		}
+		if r.URL.Query().Get("page") != "1" || r.URL.Query().Get("per_page") != "20" {
+			http.Error(w, "unexpected paging", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"boards":[{"id":3,"name":"Feature requests"}],"total_count":2,"pages":{"next":"/boards?page=2&per_page=20"}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	page, err := client.Boards.List(ctx, gist.BoardListParams{Page: 1, PerPage: 20})
+	if err != nil {
+		panic(err)
+	}
+	next, err := page.NextPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.At(0)["name"], next.At(0)["name"])
+	// Output: Feature requests Integrations
+}
+
+func ExampleBoards_Find() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/boards/3" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"board":{"id":3,"name":"Feature requests"}}`)
+	})
+	defer closeServer()
+
+	board, err := client.Boards.Find(context.Background(), 3)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(board["id"], board["name"])
+	// Output: 3 Feature requests
+}
+
+func ExampleRoadmap_List() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/roadmap" ||
+			r.URL.Query().Get("board_id") != "3" || r.URL.Query().Get("status") != "planned" ||
+			r.URL.Query().Get("page") != "2" || r.URL.Query().Get("per_page") != "20" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"roadmap":[{"id":7,"title":"Export filtered reports","body_html":"<p>Download the selected rows.</p>","board_id":3,"status":"planned","votes":12,"published_at":"2026-12-20T10:00:00.000Z"}],"total_count":1,"pages":{}}`)
+	})
+	defer closeServer()
+
+	page, err := client.Roadmap.List(context.Background(), gist.RoadmapListParams{
+		BoardID: 3,
+		Status:  "planned",
+		Page:    2,
+		PerPage: 20,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.At(0)["id"], page.At(0)["title"], page.At(0)["status"])
+	// Output: 7 Export filtered reports planned
+}
+
+func ExampleRoadmap_Find() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/roadmap/7" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"post":{"id":7,"title":"Export filtered reports","body_html":"<p>Download the selected rows.</p>","board_id":3,"status":"planned","votes":12,"published_at":"2026-12-20T10:00:00.000Z"}}`)
+	})
+	defer closeServer()
+
+	post, err := client.Roadmap.Find(context.Background(), 7)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(post["id"], post["title"], post["status"])
+	// Output: 7 Export filtered reports planned
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

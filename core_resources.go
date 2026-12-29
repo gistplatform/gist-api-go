@@ -89,6 +89,12 @@ type IdeaIssues struct{ coreResource }
 // Insights is the insights resource.
 type Insights struct{ coreResource }
 
+// Boards is the boards resource.
+type Boards struct{ coreResource }
+
+// Roadmap is the public roadmap resource.
+type Roadmap struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

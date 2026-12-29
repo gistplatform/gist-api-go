@@ -37,6 +37,8 @@ type Client struct {
 	Ideas             *Ideas
 	IdeaIssues        *IdeaIssues
 	Insights          *Insights
+	Boards            *Boards
+	Roadmap           *Roadmap
 	Assets            *Assets
 	NewsCenters       *NewsCenters
 	NewsItems         *NewsItems
@@ -80,6 +82,8 @@ func NewClient(accessToken string, opts ...Option) (*Client, error) {
 		Ideas:             &Ideas{coreResource: resource},
 		IdeaIssues:        &IdeaIssues{coreResource: resource},
 		Insights:          &Insights{coreResource: resource},
+		Boards:            &Boards{coreResource: resource},
+		Roadmap:           &Roadmap{coreResource: resource},
 		Assets:            &Assets{coreResource: resource},
 		NewsCenters:       &NewsCenters{coreResource: resource},
 		NewsItems:         &NewsItems{coreResource: resource},

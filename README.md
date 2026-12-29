@@ -1,8 +1,8 @@
 # gist-api-go
 
-A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, news, file uploads and ecommerce.
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, boards, roadmap, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 175 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 179 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -151,6 +151,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ideas` (`Ideas.List` and `Ideas.Find` need `read_ideas`; `Ideas.Create` and `Ideas.Update` need `write_ideas`; `Ideas.StatusPreview` and `Ideas.ChangeStatus` need `publish_feedback`; read-only keys can list and find only) | Yes |
 | `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create`, `IdeaIssues.Refresh` and `IdeaIssues.Unlink` need `write_ideas`, with `publish_feedback` also required for `Refresh`, `StatusEvent` and `Unlink` when the link controls sync; `IdeaIssues.Update` needs `publish_feedback`; `IdeaIssues.StatusEvent` requires a token from the linked provider application's Gist OAuth grant with `write_ideas`; read-only keys can list and search) | Yes |
 | `insights` (`Insights.List` and `Insights.Find` need `read_insights`; `Insights.Create` and `Insights.Update` need `write_insights`; read-only keys can list and find only; `Insights.Extract` and `Insights.Extraction` are API-key only with no OAuth scope, so OAuth tokens get 401) | Yes |
+| `boards`, `roadmap` (`Boards.List`, `Boards.Find`, `Roadmap.List` and `Roadmap.Find` need `read_ideas`; read-only keys can read) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -1060,6 +1061,37 @@ Insights require OAuth `read_insights` for `List` and `Find` and `write_insights
 
 `Insights.Extraction` sends `GET /insights/extractions/:request_id` with the opaque `request_id` percent-encoded once as one path segment (for example `interview-42`), no query or body, and returns the same unwrapped `extraction` envelope in any state. The local `request_id` argument is validated as nonblank and not `.` or `..` before any request. `Insights.Extract` and `Insights.Extraction` are API-key only with no OAuth scope: OAuth tokens get HTTP 401 `*gist.AuthenticationError`. Both require the same full workspace API key; read-only keys get HTTP 403 `*gist.PermissionError` (`This API key is read only` on POST, `Feedback access denied` on GET), and another full key in the same workspace or an unavailable workspace gets HTTP 404 `*gist.NotFoundError` with `Couldn't find InsightExtraction`. Lookup follows the shared GET retry rules, including bounded 5xx retries, and never polls or calls `Extract`.
 
+## Boards and roadmap
+
+```go
+// Boards are paging-only: page/per_page, default per_page 50, maximum 60.
+boards := must(client.Boards.List(ctx, gist.BoardListParams{Page: 1, PerPage: 20}))
+for _, board := range boards.Items {
+	fmt.Println(board["id"], board["name"])
+}
+fmt.Println(boards.Pages, boards.HasNextPage())
+board := must(client.Boards.Find(ctx, 3))
+fmt.Println(board["name"])
+
+// List live roadmap posts; optional board_id and status filters plus paging.
+roadmap := must(client.Roadmap.List(ctx, gist.RoadmapListParams{
+	BoardID: 3,
+	Status:  "planned",
+	Page:    1,
+	PerPage: 20,
+}))
+for _, post := range roadmap.Items {
+	fmt.Println(post["id"], post["title"], post["status"])
+}
+fmt.Println(roadmap.Pages, roadmap.HasNextPage())
+post := must(client.Roadmap.Find(ctx, 7))
+fmt.Println(post["id"], post["title"], post["body_html"], post["board_id"], post["votes"], post["published_at"])
+```
+
+`Boards.List` sends `GET /boards` with `BoardListParams` (`Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `boards` and metadata comes from `pages`. `total_count` stays on the wire and is not a `Page` field or reader. `boards.list` is paging only; `Extra` values such as `board_id` or `q` are sent unchanged and rejected by the server with HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), as are malformed paging values such as `page: "02"`. Server `pages.next` links preserve paging, omit credentials and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching; repeated links stop iteration and foreign hosts resolve to the configured base URL. `Boards.Find` sends `GET /boards/:id` and returns the unwrapped `board` map, preserving unknown fields. The `id` argument is validated locally before any request and percent-encoded once as one path segment. Missing boards, unavailable portals and hidden workspaces return HTTP 404 `*gist.NotFoundError` with `Couldn't find Public_roadmap`. Both methods require OAuth `read_ideas` or a workspace API key; read-only keys may read, missing scope or permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`, and invalid server IDs return HTTP 422. Both are GETs and follow the shared GET retry rules.
+
+`Roadmap.List` sends `GET /roadmap` with `RoadmapListParams` (`BoardID`, `Status`, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `roadmap` and metadata comes from `pages`. `BoardID` filters by board, `Status` filters by status, and filters are passed through without local business validation; malformed `board_id`, invalid `status` and unknown filters return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), while an unknown board returns an empty page. The live post records contain the public post `id`, `title`, `body_html`, `board_id`, `status`, `votes` and `published_at` and preserve unknown fields. `total_count` stays on the wire, server next links retain filters and paging, and `NextPage`/`Pager` fetch lazily without prefetching. `Roadmap.Find` sends `GET /roadmap/:post_id` using the public post ID (not the idea ID), validates `post_id` locally before any request, percent-encodes it once and returns the unwrapped `post` map. Missing, draft, unpublished, paused or out-of-window posts return HTTP 404 `*gist.NotFoundError` with `Couldn't find Public_roadmap` without a draft lookup or fallback to `/posts`. Both methods require OAuth `read_ideas` or a workspace API key; read-only keys may read, missing scope or permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`, and both GETs follow the shared GET retry rules.
+
 ## Assets
 
 ```go
@@ -1353,7 +1385,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (175 operations and 532 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (179 operations and 540 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

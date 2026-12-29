@@ -34,6 +34,31 @@ type NewsItemParams struct {
 	Extra            Extra
 }
 
+// NewsItemShippingPreviewParams are the flat attributes for
+// NewsItems.ShippingPreview. IdeaIDs is an ordered slice passed through
+// literally without business validation, so duplicates, counts and malformed
+// values are left to the server. ShipPostsOnPublish is a pointer so explicit
+// false is sent and preserved while nil omits the field. Extra is merged first,
+// typed fields override it, and shipping_review is rejected locally before any
+// request. The SDK never publishes or creates a news item.
+type NewsItemShippingPreviewParams struct {
+	IdeaIDs            []any
+	ShipPostsOnPublish *bool
+	Extra              Extra
+}
+
+func newsItemShippingPreviewBody(params NewsItemShippingPreviewParams) (map[string]any, error) {
+	if _, exists := params.Extra["shipping_review"]; exists {
+		return nil, &ArgumentError{Message: "shipping_review is not accepted"}
+	}
+	typed := make(map[string]any)
+	if params.IdeaIDs != nil {
+		typed["idea_ids"] = params.IdeaIDs
+	}
+	contentSetBool(typed, "ship_posts_on_publish", params.ShipPostsOnPublish)
+	return mergeExtra(params.Extra, typed, nil), nil
+}
+
 func newsItemBody(params NewsItemParams) map[string]any {
 	typed := make(map[string]any)
 	contentSetAny(typed, "author_id", params.AuthorID)
@@ -144,6 +169,25 @@ func (n *NewsItems) Update(ctx context.Context, newsCenterID, id any, params New
 		return nil, err
 	}
 	return n.writeObject(ctx, "PATCH", path, newsItemBody(params), "news_item", true)
+}
+
+// ShippingPreview calls
+// POST /news_centers/:news_center_id/news_items/shipping_preview with ordered
+// idea IDs and optional ship_posts_on_publish and returns the unwrapped preview
+// without publishing or creating a news item. Only the news center slug ID is
+// in the path; there is no news item ID, and shipping_review is rejected locally
+// and never sent. The SDK leaves business validation to the server, makes no
+// follow-up request, and retries only 429 and pre-connection failures.
+func (n *NewsItems) ShippingPreview(ctx context.Context, newsCenterID any, params NewsItemShippingPreviewParams) (map[string]any, error) {
+	base, err := requirePath("/news_centers", pathID{name: "news_center_id", value: newsCenterID})
+	if err != nil {
+		return nil, err
+	}
+	body, err := newsItemShippingPreviewBody(params)
+	if err != nil {
+		return nil, err
+	}
+	return n.writeObject(ctx, "POST", base+"/news_items/shipping_preview", body, "preview", true)
 }
 
 // Delete calls DELETE /news_centers/:news_center_id/news_items/:id and returns

@@ -65,6 +65,39 @@ type Articles struct{ coreResource }
 // Collections is the collections resource.
 type Collections struct{ coreResource }
 
+// HelpCenter is the help center contents resource.
+type HelpCenter struct{ coreResource }
+
+// ArticleRedirects is the article redirects resource.
+type ArticleRedirects struct{ coreResource }
+
+// TicketTypes is the ticket types resource.
+type TicketTypes struct{ coreResource }
+
+// TicketStates is the ticket states resource.
+type TicketStates struct{ coreResource }
+
+// Tickets is the tickets resource.
+type Tickets struct{ coreResource }
+
+// Ideas is the ideas resource.
+type Ideas struct{ coreResource }
+
+// IdeaIssues is the idea issue links resource.
+type IdeaIssues struct{ coreResource }
+
+// Insights is the insights resource.
+type Insights struct{ coreResource }
+
+// Boards is the boards resource.
+type Boards struct{ coreResource }
+
+// Roadmap is the public roadmap resource.
+type Roadmap struct{ coreResource }
+
+// Posts is the private Feedback posts resource.
+type Posts struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

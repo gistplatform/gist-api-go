@@ -8,11 +8,25 @@ import (
 )
 
 const (
-	operationCount = 130
+	operationCount = 189
 	coreCaseCount  = 132
-	resCaseCount   = 310
+	resCaseCount   = 428
 	caseCount      = coreCaseCount + resCaseCount
 )
+
+type caseRange struct {
+	prefix string
+	first  int
+	last   int
+}
+
+// caseInventory is the explicit shared-case inventory in contract order. Add
+// new slices as ranges so reserved, noncontiguous IDs are listed explicitly
+// instead of being derived from totals.
+var caseInventory = []caseRange{
+	{prefix: "CORE", first: 1, last: coreCaseCount},
+	{prefix: "RES", first: 1, last: resCaseCount},
+}
 
 // operationNames is the compact contract operation inventory, in contract order.
 var operationNames = []string{
@@ -146,6 +160,65 @@ var operationNames = []string{
 	"ecommerce.categories.update",
 	"ecommerce.carts.create",
 	"ecommerce.carts.delete",
+	"article_redirects.list",
+	"article_redirects.find",
+	"article_redirects.create",
+	"article_redirects.update",
+	"article_redirects.delete",
+	"collections.contents",
+	"collections.update_contents",
+	"help_center.contents",
+	"help_center.update_contents",
+	"ticket_types.list",
+	"ticket_types.find",
+	"ticket_states.list",
+	"tickets.list",
+	"tickets.find",
+	"tickets.search",
+	"tickets.create",
+	"conversations.convert_to_ticket",
+	"tickets.update",
+	"tickets.messages",
+	"tickets.add_note",
+	"tickets.assign",
+	"tickets.change_status",
+	"tickets.link",
+	"tickets.unlink",
+	"tickets.share",
+	"tickets.delete",
+	"ideas.list",
+	"ideas.find",
+	"ideas.create",
+	"ideas.update",
+	"ideas.status_preview",
+	"ideas.change_status",
+	"idea_issues.list",
+	"idea_issues.search",
+	"idea_issues.create",
+	"idea_issues.update",
+	"idea_issues.refresh",
+	"idea_issues.status_event",
+	"idea_issues.unlink",
+	"insights.list",
+	"insights.find",
+	"insights.create",
+	"insights.update",
+	"insights.extract",
+	"insights.extraction",
+	"boards.list",
+	"boards.find",
+	"roadmap.list",
+	"roadmap.find",
+	"posts.list",
+	"posts.find",
+	"posts.create",
+	"posts.update",
+	"posts.preview",
+	"posts.publish",
+	"posts.unpublish",
+	"posts.status_preview",
+	"posts.change_status",
+	"news_items.shipping_preview",
 }
 
 // operationCaseData maps each covered operation to the contract case IDs whose
@@ -276,7 +349,66 @@ ecommerce.categories.find|RES-189,RES-190,RES-191
 ecommerce.categories.create|RES-192,RES-193,RES-194
 ecommerce.categories.update|RES-195,RES-196
 ecommerce.carts.create|RES-197,RES-198,RES-199
-ecommerce.carts.delete|RES-200,RES-201,RES-202`
+ecommerce.carts.delete|RES-200,RES-201,RES-202
+article_redirects.list|RES-311,RES-312
+article_redirects.find|RES-313,RES-314
+article_redirects.create|RES-315,RES-316
+article_redirects.update|RES-317,RES-318
+article_redirects.delete|RES-319,RES-320
+collections.contents|RES-321,RES-322
+collections.update_contents|RES-323,RES-324
+help_center.contents|RES-325,RES-326
+help_center.update_contents|RES-327,RES-328
+ticket_types.list|RES-329,RES-330
+ticket_types.find|RES-331,RES-332
+ticket_states.list|RES-333,RES-334
+tickets.list|RES-335,RES-336
+tickets.find|RES-337,RES-338
+tickets.search|RES-339,RES-340
+tickets.create|RES-341,RES-342
+conversations.convert_to_ticket|RES-343,RES-344
+tickets.update|RES-345,RES-346
+tickets.messages|RES-347,RES-348
+tickets.add_note|RES-349,RES-350
+tickets.assign|RES-351,RES-352
+tickets.change_status|RES-353,RES-354
+tickets.link|RES-355,RES-356
+tickets.unlink|RES-357,RES-358
+tickets.share|RES-359,RES-360
+tickets.delete|RES-361,RES-362
+ideas.list|RES-363,RES-364
+ideas.find|RES-365,RES-366
+ideas.create|RES-367,RES-368
+ideas.update|RES-369,RES-370
+ideas.status_preview|RES-371,RES-372
+ideas.change_status|RES-373,RES-374
+idea_issues.list|RES-375,RES-376
+idea_issues.search|RES-377,RES-378
+idea_issues.create|RES-379,RES-380
+idea_issues.update|RES-381,RES-382
+idea_issues.refresh|RES-383,RES-384
+idea_issues.status_event|RES-385,RES-386
+idea_issues.unlink|RES-387,RES-388
+insights.list|RES-389,RES-390
+insights.find|RES-391,RES-392
+insights.create|RES-393,RES-394
+insights.update|RES-395,RES-396
+insights.extract|RES-397,RES-398
+insights.extraction|RES-399,RES-400
+boards.list|RES-401,RES-402
+boards.find|RES-403,RES-404
+roadmap.list|RES-405,RES-406
+roadmap.find|RES-407,RES-408
+posts.list|RES-409,RES-410
+posts.find|RES-411,RES-412
+posts.create|RES-413,RES-414
+posts.update|RES-415,RES-416
+posts.preview|RES-417,RES-418
+posts.publish|RES-419,RES-420
+posts.unpublish|RES-421,RES-422
+posts.status_preview|RES-423,RES-424
+posts.change_status|RES-425,RES-426
+news_items.shipping_preview|RES-427,RES-428`
 
 type parityInventory struct {
 	Operations          []string
@@ -384,11 +516,10 @@ func validateInventory(inv parityInventory) error {
 
 func expectedCaseList() []string {
 	cases := make([]string, 0, caseCount)
-	for i := 1; i <= coreCaseCount; i++ {
-		cases = append(cases, fmt.Sprintf("CORE-%03d", i))
-	}
-	for i := 1; i <= resCaseCount; i++ {
-		cases = append(cases, fmt.Sprintf("RES-%03d", i))
+	for _, span := range caseInventory {
+		for i := span.first; i <= span.last; i++ {
+			cases = append(cases, fmt.Sprintf("%s-%03d", span.prefix, i))
+		}
 	}
 	return cases
 }

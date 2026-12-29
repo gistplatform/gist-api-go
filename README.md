@@ -1,13 +1,13 @@
 # gist-api-go
 
-A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, news, file uploads and ecommerce.
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, boards, roadmap, posts, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 130 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 189 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
 ```sh
-go get github.com/gistplatform/gist-api-go@v1.0.0
+go get github.com/gistplatform/gist-api-go@v1.1.0
 ```
 
 ```go
@@ -136,21 +136,27 @@ if err != nil {
 
 ## Authentication
 
-Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). API keys work on every endpoint.
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). `IdeaIssues.StatusEvent` requires OAuth from the linked provider application. Workspace API keys receive HTTP 403 for that operation.
 
 OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`*gist.AuthenticationError`).
 
 | Resource | OAuth token |
 | --- | --- |
 | `contacts` (except `batch_status`, `companies`, `add_company`, `remove_company`) | Yes |
-| `conversations` (including `search`) | Yes |
+| `conversations` (including `search`; `ConvertToTicket` also needs `write_tickets`) | Yes |
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
+| `ticket_types`, `ticket_states`, `tickets` (reads including `Tickets.Messages` with `read_tickets`; writes including `Tickets.AddNote`, `Tickets.Assign`, `Tickets.ChangeStatus`, `Tickets.Link`, `Tickets.Unlink`, `Tickets.Share` and `Tickets.Delete` with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
+| `ideas` (`Ideas.List` and `Ideas.Find` need `read_ideas`; `Ideas.Create` and `Ideas.Update` need `write_ideas`; `Ideas.StatusPreview` and `Ideas.ChangeStatus` need `publish_feedback`; read-only keys can list and find only) | Yes |
+| `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create`, `IdeaIssues.Refresh` and `IdeaIssues.Unlink` need `write_ideas`, with `publish_feedback` also required for `Refresh`, `StatusEvent` and `Unlink` when the link controls sync; `IdeaIssues.Update` needs `publish_feedback`; `IdeaIssues.StatusEvent` requires a token from the linked provider application's Gist OAuth grant with `write_ideas`; read-only keys can list and search) | Yes |
+| `insights` (`Insights.List` and `Insights.Find` need `read_insights`; `Insights.Create` and `Insights.Update` need `write_insights`; read-only keys can list and find only; `Insights.Extract` and `Insights.Extraction` require a full workspace API key and are API-key only with no OAuth scope, so OAuth tokens get 401 and read-only keys get 403 even on `Extraction` GET) | Yes |
+| `boards`, `roadmap` (`Boards.List`, `Boards.Find`, `Roadmap.List` and `Roadmap.Find` need `read_ideas`; read-only keys can read) | Yes |
+| `posts` (`Posts.List`, `Posts.Find`, `Posts.Create`, `Posts.Update`, `Posts.Preview`, `Posts.Publish`, `Posts.Unpublish`, `Posts.StatusPreview` and `Posts.ChangeStatus` need `publish_feedback`; API keys must be full workspace keys because read-only keys get 403 even on GET) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
-| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, assets, news, ecommerce | No: API key only |
+| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
-Read-only API keys allow GET requests and `conversations.search` (`POST /conversations/search`); any other write returns HTTP 403 `*gist.PermissionError`. The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
+For the operations in this client, read-only API keys are allowed on GET requests except `Posts.List`, `Posts.Find` and `Insights.Extraction`, which return HTTP 403 `*gist.PermissionError` (`Feedback access denied`) even on GET, and on the allowlisted POST searches `Conversations.Search` (`POST /conversations/search`), `Tickets.Search` (`POST /tickets/search`) and `IdeaIssues.Search` (`POST /ideas/:idea_id/issues/search`); other POST, PATCH and DELETE calls return HTTP 403 `*gist.PermissionError` (`This API key is read only`). The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
 
 ## Contacts
 
@@ -258,7 +264,7 @@ must(client.Conversations.Tag(ctx, id, gist.ConversationParams{MessageID: 500, T
 must(client.Conversations.Untag(ctx, id, gist.ConversationParams{MessageID: 500, TagID: 12}))
 ```
 
-Use literal map key `"from"` for sender and actor maps; there is no reserved-key alias in Go. `Conversations.Unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's input. `Conversations.Untag` sends a `DELETE` with a JSON body and `Content-Type: application/json`. `Conversations.Update` accepts `State`, `Status`, `SnoozeUntil`, `Title`, `CustomProperties`, `TeammateID`, `Email`, `Type` and `Extra`; include an actor teammate or bot when changing state. `Conversations.Search` is the only write-shaped operation allowed for read-only API keys.
+Use literal map key `"from"` for sender and actor maps; there is no reserved-key alias in Go. `Conversations.Unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's input. `Conversations.Untag` sends a `DELETE` with a JSON body and `Content-Type: application/json`. `Conversations.Update` accepts `State`, `Status`, `SnoozeUntil`, `Title`, `CustomProperties`, `TeammateID`, `Email`, `Type` and `Extra`; include an actor teammate or bot when changing state. `Conversations.Search` and `Tickets.Search` are POST searches allowed for read-only API keys. `Conversations.ConvertToTicket` requires `write_tickets` and `write_conversations` and returns the unwrapped ticket; see [Tickets](#tickets).
 
 ### Search
 
@@ -603,6 +609,601 @@ for pageNumber := 1; ; pageNumber++ {
 
 Article and collection IDs are `slug_id` strings; `ArticleParams.ParentID` and `SecondaryIDs` and `CollectionParams.ParentCollectionID` are collection IDs. Article translations require `title`, `html_text` and `author_id` and default to `status: "draft"`; collection translations are locale maps with `name`, `description` and `icon`. `Articles.Search` uses `GET /articles/search` with `Language` (not `locale`) and returns only published articles. Deleting an article or collection returns the whole `{"message": ...}` body. Create/update validation failures sometimes arrive as HTTP 200 with `errors` and return `*gist.UnprocessableEntityError` retaining status 200. `ArticleParams.ParentID` and `CollectionParams.ParentCollectionID` are `*string` pointers; explicit `null` or empty values can be carried through `Extra`. Content resources are API key only.
 
+## Collection and Help Center contents
+
+```go
+// Read a collection's ordered slots or the Help Center home collections
+page := must(client.Collections.Contents(ctx, "42", gist.CollectionContentsListParams{
+	Language: "en",
+	Page:     1,
+	PerPage:  50,
+}))
+for _, item := range page.Items {
+	fmt.Println(item["position"], item["type"], item["id"])
+}
+must(client.HelpCenter.Contents(ctx, gist.HelpCenterContentsListParams{Language: "en"}))
+
+// Updates send only a JSON object with one of Order, Move or Remove
+must(client.Collections.UpdateContents(ctx, "42", gist.CollectionContentsParams{
+	Move:     []any{"article_7", map[string]any{"type": "collection", "id": 8}},
+	Position: ptr(1),
+}))
+must(client.Collections.UpdateContents(ctx, "42", gist.CollectionContentsParams{
+	Order: []any{"article_7", "collection_8"},
+}))
+must(client.Collections.UpdateContents(ctx, "42", gist.CollectionContentsParams{
+	Remove: []any{"collection_8"},
+}))
+must(client.HelpCenter.UpdateContents(ctx, gist.HelpCenterContentsParams{
+	Order: []any{"collection_42", "collection_57"},
+}))
+must(client.HelpCenter.UpdateContents(ctx, gist.HelpCenterContentsParams{
+	Remove: []any{"collection_57"},
+}))
+```
+
+`Collections.Contents` and `HelpCenter.Contents` send `GET` with `Language`, `Page` and `PerPage` (maximum 60), return a `*gist.Page` whose records come from `items` and whose metadata comes from `page`, and preserve `language` in server next links. Updates send only a JSON object with no query parameters and return the whole `{"success": true}` body; the `success` marker makes a body containing `errors` raise `*gist.UnprocessableEntityError`. Supply exactly one of `Order`, `Move` or `Remove`; `Position` is a `*int` allowed only with `Move` (use a pointer to send an explicit zero), `Order` lists every slot, `Move` and `Remove` take 1–100 unique entries, and the Help Center home or any `Remove` accepts collections only. Entries are `article_N` or `collection_N` strings or `map[string]any{"type": "article" | "collection", "id": N}` objects and are sent unchanged. The server returns flat HTTP 422 messages for invalid combinations; the client performs no business validation. These contents endpoints are API key only: read-only keys can read, but updating returns `*gist.PermissionError`, and PATCH requests are never retried after uncertain delivery.
+
+## Article redirects
+
+```go
+// List redirects with optional locale, literal search text, page and per_page (up to 100)
+page := must(client.ArticleRedirects.List(ctx, gist.ArticleRedirectListParams{
+	Locale:  "en",
+	Q:       "100% old",
+	Page:    1,
+	PerPage: 25,
+}))
+for _, redirect := range page.Items {
+	fmt.Println(redirect["from_url"])
+}
+
+must(client.ArticleRedirects.Find(ctx, 8))
+must(client.ArticleRedirects.Create(ctx, gist.ArticleRedirectParams{
+	FromURL:    "/article/42-old.md?ref=email",
+	Locale:     "en",
+	TargetType: "article",
+	TargetID:   71,
+	Anchor:     ptr("#tags"),
+}))
+// Update replaces the destination; omitting Anchor clears it.
+must(client.ArticleRedirects.Update(ctx, 8, gist.ArticleRedirectParams{
+	TargetType: "collection",
+	TargetID:   99,
+}))
+deleted := must(client.ArticleRedirects.Delete(ctx, 8)) // {"id": 8, "deleted": true}
+```
+
+`ArticleRedirects.List` sends `GET /article_redirects` with `Locale`, `Q`, `Page` and `PerPage` (maximum 100), returns a `*gist.Page` whose records come from `redirects` and whose metadata comes from `page`, and follows server next links with the query filters preserved. `FromURL` and `Locale` select the source; `TargetType` is `article`, `collection` or `help_center`, with `TargetID` required for articles and collections and optional `Anchor` for article destinations. `Update` replaces the whole destination, so omitting `Anchor` or sending it as `nil` clears it; source edits such as `FromURL` or `Locale` are forwarded and rejected by the server with `422`. `Delete` sends a bodyless `DELETE` and returns the whole `{"id": ..., "deleted": true}` body; the `deleted` marker makes a body containing `errors` raise `*gist.UnprocessableEntityError`. Article redirects are API key only: read-only keys can list and find, but creating, updating or deleting returns `*gist.PermissionError`. Use `Extra` to send explicit JSON `null` or custom fields. `TargetID` and `Anchor` are optional, and `Anchor` is a `*string`.
+
+## Tickets
+
+```go
+// Ticket reads are GET-only; types and states are single-page lists.
+types := must(client.TicketTypes.List(ctx))
+archivedTypes := must(client.TicketTypes.List(ctx, gist.TicketTypeListParams{Archived: true}))
+for _, ticketType := range archivedTypes.Items {
+	fmt.Println(ticketType["id"], ticketType["name"])
+}
+type7 := must(client.TicketTypes.Find(ctx, 7, gist.TicketTypeFindParams{Archived: true}))
+
+states := must(client.TicketStates.List(ctx))
+for _, state := range states.Items {
+	fmt.Println(state["id"], state["category"], state["archived"])
+}
+
+tickets := must(client.Tickets.List(ctx, gist.TicketListParams{
+	Kind:    "internal",
+	Page:    1,
+	PerPage: 50,
+	OrderBy: "updated_at",
+	Order:   "desc",
+}))
+for _, ticket := range tickets.Items {
+	fmt.Println(ticket["id"], ticket["title"])
+}
+next := must(tickets.NextPage(ctx))
+if next != nil {
+	fmt.Println(next.Items)
+}
+ticket := must(client.Tickets.Find(ctx, 7))
+
+// Search with nested criteria; paging and time filters are query options.
+criteria := []map[string]any{
+	{"criteria": []map[string]any{
+		{"key": "kind", "operator": "=", "value": "internal"},
+		{"key": "title", "operator": "~", "value": "refund"},
+	}},
+}
+found := must(client.Tickets.Search(ctx, criteria, gist.TicketSearchParams{
+	Page:         1,
+	PerPage:      10,
+	OrderBy:      "updated_at",
+	Order:        "asc",
+	CreatedSince: 1_735_000_000,
+	UpdatedSince: 1_735_000_100,
+}))
+for _, foundTicket := range found.Items {
+	fmt.Println(foundTicket["id"], foundTicket["title"])
+}
+if found.HasNextPage() {
+	nextFound := must(found.NextPage(ctx))
+	fmt.Println(len(nextFound.Items))
+}
+emptySearch := must(client.Tickets.Search(ctx, nil))
+fmt.Println(emptySearch.Empty())
+
+// Create customer and internal tickets. Customer creation and conversion
+// need write_conversations as well as write_tickets.
+customerTicket := must(client.Tickets.Create(ctx, gist.TicketParams{
+	TicketTypeID:      9,
+	Title:             "Refund",
+	Description:       ptr("Charged twice"),
+	Fields:            map[string]any{"14": "Size", "15": true},
+	SkipNotifications: ptr(false),
+	Contact:           map[string]any{"email": "ada@example.com"},
+	Message:           map[string]any{"body": "I was charged twice", "from": map[string]any{"type": "contact"}},
+	TeammateID:        5,
+}))
+internalTicket := must(client.Tickets.Create(ctx, gist.TicketParams{
+	TicketTypeID: 10, Title: "Stock", Contact: map[string]any{"id": 42},
+	ConversationID: 77, TeammateAssignedID: 5, From: map[string]any{"type": "bot"},
+}))
+noTeamTicket := must(client.Tickets.Create(ctx, gist.TicketParams{
+	TicketTypeID: 10, Title: "Stock", Contact: map[string]any{"id": 42},
+	ConversationID: 77, TeammateAssignedID: 5, From: map[string]any{"type": "bot"},
+	Extra: gist.Extra{"team_assigned_id": nil},
+}))
+
+// Convert a conversation to a ticket. A duplicate returns a plain *gist.APIError
+// with status 409 and the existing ticket under "ticket" in its Body.
+converted := must(client.Conversations.ConvertToTicket(ctx, 42, gist.TicketParams{
+	TicketTypeID: 9, SkipNotifications: ptr(false), TeammateID: 5,
+}))
+
+// Update a ticket; Extra with a nil value sends explicit null clears.
+updated := must(client.Tickets.Update(ctx, 7, gist.TicketParams{
+	Title:             "Recount",
+	Fields:            map[string]any{"14": "Billing", "15": nil, "16": 3, "17": false},
+	SkipNotifications: ptr(false),
+	From:              map[string]any{"type": "teammate", "teammate_id": 5},
+	Extra:             gist.Extra{"description": nil},
+}))
+fmt.Println(customerTicket["id"], internalTicket["id"], noTeamTicket["id"], converted["id"], updated["id"])
+
+// Read a ticket's private notes, add a note, assign or unassign it and change
+// its status. Import "time" for the snooze timestamp.
+notes := must(client.Tickets.Messages(ctx, 7, gist.TicketMessagesParams{
+	PerPage: 50, OrderBy: "updated_at", Order: "asc",
+}))
+for _, note := range notes.Items {
+	fmt.Println(note["id"], note["author"], note["body"])
+}
+if notes.HasNextPage() {
+	nextNotes := must(notes.NextPage(ctx))
+	fmt.Println(len(nextNotes.Items))
+}
+note := must(client.Tickets.AddNote(ctx, 7, gist.TicketParams{
+	TeammateID: 5, Body: "Stock checked", MessageType: "note",
+}))
+assigned := must(client.Tickets.Assign(ctx, 7, gist.TicketParams{
+	AssigneeID: 9, AssigneeType: "team",
+}))
+unassigned := must(client.Tickets.Assign(ctx, 7, gist.TicketParams{
+	Extra: gist.Extra{"assignee_id": nil},
+}))
+snoozed := must(client.Tickets.ChangeStatus(ctx, 7, gist.TicketParams{
+	State: "snoozed", SnoozeUntil: time.Now().Add(time.Hour).Unix(), Email: "ada@example.com",
+}))
+fmt.Println(note["id"], assigned["team_assigned_id"], unassigned["team_assigned_id"], snoozed["state"], snoozed["snoozed_until"])
+
+// Link and unlink a conversation, then share and delete distinct tickets.
+// Share needs a pre-linked ticket, so it never reuses the unlinked ticket.
+linked := must(client.Tickets.Link(ctx, 7, gist.TicketParams{
+	ConversationID: 42, From: map[string]any{"type": "bot"},
+}))
+unlinked := must(client.Tickets.Unlink(ctx, 7, gist.TicketParams{
+	ConversationID: 42, TeammateID: 5,
+}))
+shared := must(client.Tickets.Share(ctx, 8))
+sharedWithActor := must(client.Tickets.Share(ctx, 9, gist.TicketParams{
+	From: map[string]any{"type": "bot"},
+}))
+deleted := must(client.Tickets.Delete(ctx, 10))
+deletedWithActor := must(client.Tickets.Delete(ctx, 11, gist.TicketParams{
+	Email: "ada@example.com",
+}))
+fmt.Println(linked["linked_conversation_id"], unlinked["linked_conversation_id"], shared["shared"], sharedWithActor["shared"], deleted["id"], deletedWithActor["id"])
+```
+
+`TicketTypes.List` and `TicketStates.List` send `GET /ticket_types` and `GET /ticket_states` and return a `*gist.Page` whose records come from `ticket_types` or `ticket_states`, with empty `Pages` and no next page. `TicketTypeListParams.Archived: true` sends `archived=true` and selects archived types only; false or omitted selects active types. `TicketTypes.Find` needs `Archived: true` to find an archived type and otherwise returns `*gist.NotFoundError`. `TicketStates.List` always includes archived states. `Tickets.List` sends `GET /tickets` with `Kind` (`customer` or `internal`), `Page`, `PerPage` (default 50, maximum 150), `OrderBy` (`updated_at` or `created_at`), `Sort` (the `sort` alias; the server prefers it when both are sent), `Order` (`asc` or `desc`) and the opaque `StartingAfter` cursor; records come from `tickets` and metadata from `pages`. An empty result returns `{"tickets":{}}`, which becomes an empty `*gist.Page` with no next page. `NextPage` follows `pages.next` unchanged, preserving filters and opaque cursor suffixes such as `.bound` for ascending `updated_at`, and stops after an empty final page. `TicketTypes.Find` and `Tickets.Find` unwrap the `ticket_type` and `ticket` envelopes and return the complete record.
+
+`Tickets.Search(ctx, filterQuery, params...)` sends `POST /tickets/search` with a JSON body that always contains `filter_query`; a nil `filterQuery` becomes `[]`, and the body is snapshotted so caller mutations after the call do not change later pages. Paging and time options (`Page`, `PerPage` maximum 150, `Order`, `OrderBy`, `Sort`, `StartingAfter`, `CreatedSince`, `UpdatedSince`, `Extra`) go in the query string, and `created_since` and `updated_since` are Unix timestamps in integer seconds. `NextPage` and `Pager` re-POST the exact original body to the link's path and query, never GET, preserving query filters and opaque cursor suffixes such as `.bound`; lazy paging stops when a next link repeats, and an empty `{"tickets":{}}` response ends iteration. POST search is not retried after a 503. Invalid filter_query, pagination, cursor or time filters return HTTP 400 `*gist.BadRequestError`; missing, foreign or unavailable tickets return HTTP 404 `*gist.NotFoundError`. Ticket endpoints require OAuth `read_tickets` for reads and `write_tickets` for writes, or a workspace API key; `Tickets.Search` is allowlisted for read-only API keys.
+
+`Tickets.Create` sends `POST /tickets`, `Conversations.ConvertToTicket` sends `POST /conversations/:conversation_id/convert` and `Tickets.Update` sends `PATCH /tickets/:id`, all as JSON with no query string, returning the unwrapped `ticket` envelope (HTTP 201 for create and convert, HTTP 200 for update) and preserving unknown ticket fields. `TicketParams` carries `TicketTypeID`, `TicketStateID`, `CompanyID`, `Title`, `Description` (`*string`), `Fields`, `SkipNotifications` (`*bool`, so `false` is sent explicitly), `Contact`, `Message`, `Body`, `MessageType`, `ConversationID`, `TeamAssignedID`, `TeammateAssignedID`, `AssigneeID`, `AssigneeType`, `State`, `SnoozeUntil`, `TeammateID`, `Email`, `From` and `Extra`; nested maps and custom field values pass through unchanged and caller inputs are never mutated. Customer creation takes `Contact` with one of `id`, `user_id` or `email` and `Message` with `body` and `from`; internal creation takes `ConversationID`, `TeamAssignedID` and `TeammateAssignedID`, where omitting `TeamAssignedID` uses the ticket type's default team and `Extra: gist.Extra{"team_assigned_id": nil}` sends explicit null for no team. `Tickets.Update` forwards only the supplied keys; use `Extra` with a nil value for explicit null clears such as `description` or `company_id`. `Tickets.Update` and `Conversations.ConvertToTicket` validate their path IDs locally before any request; invalid or forbidden keys are left to the server, which rejects them with HTTP 422 `*gist.UnprocessableEntityError`. A duplicate conversion returns a plain `*gist.APIError` with status 409 and the existing ticket under `"ticket"` in its raw `Body`; every call is an explicit request, never replayed. Customer `Tickets.Create` and `Conversations.ConvertToTicket` also require `write_conversations` for OAuth tokens; read-only API keys receive HTTP 403 `*gist.PermissionError` on all writes. Writes are never retried after an uncertain delivery, read timeout, reset, 503 or other 5xx; local validation and server validation failures such as 400, 403, 404, 409 and 422 are raised with their typed error classes.
+
+`Tickets.Messages(ctx, ticketID, params...)` sends `GET /tickets/:ticket_id/messages` with `TicketMessagesParams` (`Page`, `PerPage` maximum 150, `Order`, `OrderBy`, `Sort`, `StartingAfter`, `Extra`) and returns a `*gist.Page` whose records come from `messages` and metadata from `pages`; an empty result returns no records with empty `Pages`, and `NextPage` follows `pages.next` unchanged, preserving opaque cursor suffixes such as `.bound`. `Tickets.AddNote` sends `POST /tickets/:ticket_id/messages` and returns the unwrapped `message` envelope; `Tickets.Assign` sends `PATCH /tickets/:ticket_id/assign` and `Tickets.ChangeStatus` sends `PATCH /tickets/:ticket_id/status`, both returning the unwrapped `ticket` envelope. These methods take `TicketParams` with `Body`, `MessageType` (`note`; any other value such as `reply` is rejected by the server with HTTP 422 code `internal_ticket_notes_only`), `AssigneeID`, `AssigneeType` (`team` assigns a team), `State` (`open`, `closed` or `snoozed`), `SnoozeUntil` (Unix seconds) and the shared actor fields `TeammateID`, `Email` and `From`. Use `Extra: gist.Extra{"assignee_id": nil}` for explicit null unassignment. These routes apply to internal tickets only; customer tickets return HTTP 422 code `use_conversation` without any conversation request, and notes never post to the customer conversation. `ticket_id` is validated locally before any request. Read-only API keys can call `Tickets.Messages` but receive HTTP 403 `*gist.PermissionError` on note, assignment and status writes, which are never retried after an uncertain delivery, read timeout, reset, 503 or other 5xx.
+
+`Tickets.Link` sends `POST /tickets/:ticket_id/link` with `ConversationID` and optional actor fields in `TicketParams` as JSON and returns the unwrapped `ticket` envelope. `Tickets.Unlink` sends `DELETE /tickets/:ticket_id/link` with `conversation_id` in the JSON body and `Content-Type: application/json`, never in the query string, and returns the unwrapped updated ticket. `Tickets.Share` sends `POST /tickets/:ticket_id/share` and returns the unwrapped ticket, sending an empty JSON object `{}` when optional actor attrs are omitted. `Tickets.Delete` sends `DELETE /tickets/:id`, returning the unwrapped deleted ticket from HTTP 200; when actor attrs are omitted it sends no body and no `Content-Type`, and when provided it sends them as JSON. All four act on internal tickets only and require `write_tickets` (read-only API keys return HTTP 403 `*gist.PermissionError`); customer tickets return HTTP 422 code `use_conversation`, and server validation surfaces `other_contact`, `shared` or `already_shared` errors as `*gist.UnprocessableEntityError`. `ticket_id` and `id` are validated locally before any request; writes are never retried after an uncertain delivery, read timeout, reset, 503 or other 5xx. Deletion soft-deletes the internal conversation, so later `Tickets.Find` calls return 404.
+
+## Ideas
+
+```go
+// List ideas with optional search, status filter, page and per_page (maximum 60).
+ideas := must(client.Ideas.List(ctx, gist.IdeaListParams{
+	Q:       "export report",
+	Status:  "open",
+	Page:    1,
+	PerPage: 20,
+}))
+for _, idea := range ideas.Items {
+	fmt.Println(idea["title"])
+}
+
+// Use the idea ID, never the ID of the linked post.
+found := must(client.Ideas.Find(ctx, 42))
+created := must(client.Ideas.Create(ctx, gist.IdeaParams{
+	Title:       "Export reports as CSV",
+	Description: ptr("Download the filtered report."),
+}))
+// Omitting Description preserves it; Extra sends explicit JSON null to clear it.
+renamed := must(client.Ideas.Update(ctx, 42, gist.IdeaParams{
+	Title: "Export filtered reports as CSV",
+}))
+cleared := must(client.Ideas.Update(ctx, 42, gist.IdeaParams{
+	Extra: gist.Extra{"description": nil},
+}))
+
+// Show the proposed changes and ask before submitting the review.
+updateBoth := false
+preview := must(client.Ideas.StatusPreview(ctx, 42, gist.IdeaStatusParams{
+	Status:     "in_progress",
+	UpdateBoth: &updateBoth,
+}))
+review, ok := preview["review"].(string)
+fmt.Printf("Idea %v → %v, post %v → %v, notification %v. Apply? [y/N] ",
+	preview["idea"], preview["next_idea"], preview["post"], preview["next_post"], preview["notification"])
+var answer string
+if _, err := fmt.Scanln(&answer); err == nil && answer == "y" && ok && review != "" {
+	changed := must(client.Ideas.ChangeStatus(ctx, 42, gist.IdeaStatusParams{
+		Status:     "in_progress",
+		UpdateBoth: &updateBoth,
+		Review:     review,
+	}))
+	fmt.Println(found["id"], created["id"], renamed["title"], cleared["description"], changed["status"])
+}
+```
+
+`Ideas.List` sends `GET /ideas` with `IdeaListParams` (`Q`, `Status`, `Page`, `PerPage` default 50 with maximum 60, and `Extra`), returns a `*gist.Page` whose records come from `ideas` and metadata comes from `pages`, and follows server `pages.next` links unchanged, preserving `q` and `status` filters. A blank ideas page (`{"ideas":[],"pages":{}}`) ends iteration. `NextPage` and `Pager` are lazy and never prefetch. `Ideas.Find` sends `GET /ideas/:id` and returns the unwrapped `idea` envelope. IDs are idea IDs; a linked post has its own separate ID, and these calls never use a post ID or inject a post `version`. The `id` argument is validated locally before any request on `Find`, `Update`, `StatusPreview` and `ChangeStatus`.
+
+`Ideas.Create` sends `POST /ideas` and `Ideas.Update` sends `PATCH /ideas/:id`, both flat JSON with no query string and returning the unwrapped `idea` envelope without publishing a post. `IdeaParams` carries `Title`, `Description` (`*string`) and `Extra`. Omitting `Description` preserves an existing description on update; pass `Extra: gist.Extra{"description": nil}` for explicit JSON null to clear it, or point `Description` at `""` to send an empty string. Unknown or server-validated keys such as `status` can pass through `Extra` and are rejected by the server with HTTP 422 `*gist.UnprocessableEntityError` when invalid.
+
+`Ideas.StatusPreview` sends `POST /ideas/:id/status_preview` and returns the unwrapped `preview` envelope with the review token and proposed idea/post states without writing. `IdeaStatusParams` carries `Status`, `UpdateBoth` (`*bool`, so explicit false is sent and preserved), `Review` (required by `ChangeStatus`; omit it on preview) and `Extra`; no post version is injected. `Ideas.ChangeStatus` sends `POST /ideas/:id/change_status` and returns the unwrapped `idea` envelope. Callers must present the preview and submit the `review` returned by it only after explicit approval; the SDK never auto-applies previews, refreshes reviews or resubmits changes. Keep `UpdateBoth` consistent between preview and change. A stale or mismatched review, or `update_both: true` without a linked published post and disabled sync, returns plain `*gist.APIError` with status 409 and code `not_valid`; preview again and approve the new review explicitly. Missing, hidden or unavailable workspaces return HTTP 404 `*gist.NotFoundError` (`Couldn't find Idea`, or `Couldn't find Post` on the status routes); invalid fields return HTTP 422 `*gist.UnprocessableEntityError`.
+
+Ideas require OAuth `read_ideas` for `List` and `Find`, `write_ideas` for `Create` and `Update`, and `publish_feedback` for `StatusPreview` and `ChangeStatus`, or a full workspace API key. Read-only API keys can list and find; their POST and PATCH writes return HTTP 403 `*gist.PermissionError`. Writes are never retried after an uncertain delivery, read timeout, reset or 5xx; 429 responses and transient GET failures follow the normal retry rules.
+
+## Idea issues
+
+```go
+// List linked issues and the provider/destination metadata (whole response, no paging).
+issues := must(client.IdeaIssues.List(ctx, 42))
+fmt.Println(issues["issues"], issues["providers"], issues["github_destination"], issues["jira_destination"])
+
+// Search a connected external provider (read-only keys allowed; one POST, no paging).
+found := must(client.IdeaIssues.Search(ctx, 42, gist.IdeaIssueSearchParams{
+	Provider: "app-27",
+	Query:    "Export reports",
+}))
+fmt.Println(found["issues"])
+
+// Alternative: link an existing Linear issue (the API's default provider).
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{Identifier: "ENG-7"}))
+
+// Alternative: link a GitHub issue with its optional connection revision.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "github", Identifier: "#8", GitHubRevision: "gh-revision",
+}))
+
+// Alternative: link Jira or an external issue; confirm and revision are caller inputs.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "jira", Identifier: "ENG-7", JiraRevision: "jira-revision", Confirm: ptr(true),
+}))
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "app-27", Identifier: "stable-id", ProviderRevision: "provider-revision", Confirm: ptr(true),
+}))
+
+// Alternative: create a Linear issue. Only call after the caller approves and
+// only with the caller's request_id, destination and explicit confirmation.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Title: "Export reports", RequestID: "create-1", Confirm: ptr(true),
+	Destination: "linear-destination-v1", ProjectsDeveloperAppID: 9,
+}))
+
+// Alternative: create a GitHub issue using the strings from github_destination.
+github, _ := issues["github_destination"].(map[string]any)
+repo, hasRepo := github["repository"].(string)
+repoID, hasID := github["repository_id"].(string)
+visibility, hasVisibility := github["visibility"].(string)
+if hasRepo && hasID && hasVisibility {
+	must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+		Provider: "github", Title: "Export reports", RequestID: "gh-1", Confirm: ptr(true),
+		Repository: repo, RepositoryID: repoID, Visibility: visibility,
+	}))
+}
+
+// Alternative: create a Jira issue. fields maps field IDs to scalar strings or numbers.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "jira", Title: "Export reports", RequestID: "jira-1", Confirm: ptr(true),
+	JiraRevision: "jira-revision", Fields: map[string]any{"priority": "3", "customfield_1": 2.5},
+}))
+
+// Alternative: create an external provider (app-N) issue.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "app-27", Title: "Export reports", RequestID: "app-1", Confirm: ptr(true),
+	ProviderRevision: "provider-revision",
+}))
+
+// Toggle sync on linked issue 7. Confirm and Sync are explicit caller values;
+// false is preserved and the SDK never toggles sync or adds confirmation.
+must(client.IdeaIssues.Update(ctx, 42, 7, gist.IdeaIssueParams{
+	Sync: ptr(false), Confirm: ptr(true),
+}))
+
+// Re-read issue 7 from its provider. Refresh takes no attributes and sends no body.
+must(client.IdeaIssues.Refresh(ctx, 42, 7))
+
+// Use the linked provider application's Gist OAuth grant for an external link.
+// Supply a unique UUID per delivery. Send within 300 seconds and reuse the
+// same event, including its timestamp, for any explicit retry.
+providerClient := must(gist.NewClient(os.Getenv("GIST_PROVIDER_OAUTH_TOKEN")))
+event := gist.IdeaIssueParams{
+	DeliveryID: os.Getenv("GIST_DELIVERY_UUID"),
+	Timestamp:  time.Now().Unix(),
+	ExternalID: "ext-7",
+	StateType:  "completed",
+}
+must(providerClient.IdeaIssues.StatusEvent(ctx, 42, 7, event))
+
+// Unlink issue 7. Confirmation goes in the DELETE JSON body, never the query.
+must(client.IdeaIssues.Unlink(ctx, 42, 7, gist.IdeaIssueParams{Confirm: ptr(true)}))
+```
+
+`IdeaIssues.List` sends `GET /ideas/:idea_id/issues` and `IdeaIssues.Search` sends `POST /ideas/:idea_id/issues/search`; both require OAuth `read_ideas` or a workspace API key, and read-only API keys can list and search. `IdeaIssues.Create` sends `POST /ideas/:idea_id/issues` to link an existing issue or create a new one and requires OAuth `write_ideas` or a full workspace API key (read-only keys get HTTP 403 `*gist.PermissionError`). `IdeaIssues.Update` sends `PATCH /ideas/:idea_id/issues/:issue_id` with `Sync` and `Confirm` and requires OAuth `publish_feedback` or a full workspace API key. `IdeaIssues.Refresh` sends bodyless `POST /ideas/:idea_id/issues/:issue_id/refresh`, requiring `write_ideas` (plus `publish_feedback` when the link controls sync), and surfaces provider HTTP 503 after exactly one attempt. `IdeaIssues.StatusEvent` sends `POST /ideas/:idea_id/issues/:issue_id/status` with the caller-owned `delivery_id`, `timestamp` (Unix seconds), `external_id` and `state_type`, returning the complete accepted object; it requires a token from the linked provider application's Gist OAuth grant with `write_ideas`, so workspace API keys and other OAuth applications get HTTP 403 `*gist.PermissionError`. `IdeaIssues.Unlink` sends `DELETE /ideas/:idea_id/issues/:issue_id` with `confirm` in the JSON body (never the query string), requiring `write_ideas` (plus `publish_feedback` when the link controls sync). All seven validate `idea_id` locally before any request, and the four issue-specific calls then validate `issue_id`. The six list-shaped methods return the complete response body as a `map[string]any` validated by the `issues` marker without unwrapping or paging: `issues`, `providers`, `github_destination`, `jira_destination` and unknown keys are preserved; `StatusEvent` validates the `accepted` marker and preserves the whole accepted body. There is no `Page` or `NextPage`. `IdeaIssueSearchParams` carries `Provider` (external `app-N`), `Query` and `Extra`; `IdeaIssueParams` carries `Provider` (the server defaults to `linear`), `ProjectsDeveloperAppID`, `Identifier`, `Title`, `RequestID`, `Confirm` (`*bool`, so explicit false is sent), `Sync` (`*bool`, so explicit false is sent), `Destination`, `GitHubRevision`, `Repository`, `RepositoryID`, `Visibility`, `JiraRevision`, `Fields`, `ProviderRevision`, `DeliveryID`, `Timestamp`, `ExternalID`, `StateType` and `Extra`, which passes other keys through literally. Caller inputs are never generated, inferred or validated as business rules: creating an issue requires the caller's `request_id` and `confirm: true`; Jira and external links require `confirm: true` and their current revision; GitHub creation uses the exact `repository`, `repository_id` and `visibility` strings returned in `github_destination`; Jira creation requires `jira_revision` and maps `fields` to scalar string or number values; update never toggles sync or adds confirmation; unlink never infers confirmation; and status events never generate delivery IDs or timestamps. Stale revisions, changed destinations or connections and reused request IDs with a different payload return plain `*gist.APIError` with status 409 and code `not_valid`; missing permission returns HTTP 403 `*gist.PermissionError`, a hidden workspace or unregistered provider returns HTTP 404 `*gist.NotFoundError` with `Couldn't find Idea_issue`, validation returns HTTP 422 `*gist.UnprocessableEntityError` (and HTTP 200 error bodies missing the `issues` or `accepted` marker raise it with status 200), and provider outages return HTTP 503 `*gist.ServerError`. The list GET follows the normal GET retry rules; writes, `Search`, `Refresh` and `StatusEvent` are never retried after an uncertain delivery, read timeout, reset or 5xx, while 429 responses remain retryable with identical request bytes.
+
+## Insights
+
+```go
+// List insights with optional text, origin, source, kind, idea and date filters.
+page := must(client.Insights.List(ctx, gist.InsightListParams{
+	Q:          "Export report",
+	Origin:     "external",
+	SourceName: "Support call",
+	Kind:       "asked",
+	IdeaID:     7,
+	From:       "2026-01-01",
+	To:         "2026-02-01",
+	Page:       1,
+	PerPage:    20,
+}))
+for _, insight := range page.Items {
+	fmt.Println(insight["id"], insight["said_at"])
+}
+found := must(client.Insights.Find(ctx, 42))
+
+// Capture external evidence with the caller-owned request_id and explicit links.
+external := must(client.Insights.Create(ctx, gist.InsightParams{
+	Origin:     "external",
+	Kind:       "asked",
+	Quote:      "Export all results",
+	SaidAt:     "2026-12-01T09:00:00Z",
+	SourceName: ptr("Requests"),
+	SourceURL:  ptr("https://example.org/cases/12"),
+	ExternalID: ptr("case-12"),
+	IdeaID:     7,
+	ContactID:  9,
+	RequestID:  "case-12",
+}))
+
+// Capture a Gist quote with exact message offsets. QuoteStart and QuoteLength
+// are pointers so an explicit zero offset is sent rather than omitted.
+native := must(client.Insights.Create(ctx, gist.InsightParams{
+	Origin:         "gist",
+	ConversationID: 42,
+	MessageID:      7,
+	Quote:          "Export",
+	QuoteStart:     ptr(0),
+	QuoteLength:    ptr(6),
+	Kind:           "asked",
+	IdeaID:         7,
+	RequestID:      "gist-1",
+}))
+
+// Omitted update fields are preserved. Extra with nil values sends explicit
+// JSON nulls to clear the idea link and source URL.
+corrected := must(client.Insights.Update(ctx, 42, gist.InsightParams{
+	Kind:       "struggled",
+	Quote:      "Export all rows",
+	SaidAt:     "2026-12-02T10:00:00Z",
+	SourceName: ptr("Support call"),
+	SourceURL:  ptr("https://example.org/cases/13"),
+	ExternalID: ptr("case-13"),
+	ContactID:  9,
+	IdeaID:     8,
+}))
+cleared := must(client.Insights.Update(ctx, 42, gist.InsightParams{
+	Extra: gist.Extra{"idea_id": nil, "source_url": nil},
+}))
+
+// Submit a confirmed transcript. Confirm is a pointer so explicit false is
+// sent; the SDK never generates request_id or confirmation and never polls.
+submitted := must(client.Insights.Extract(ctx, gist.InsightExtractionParams{
+	RequestID: "interview-42",
+	Confirm:   ptr(true),
+	Messages: []map[string]any{
+		{"from": "teammate", "text": "We export every Friday."},
+		{"from": "customer", "text": "Need a calendar for me@example.org"},
+	},
+}))
+
+// Retrieve explicitly with the same full workspace key, in any state.
+extraction := must(client.Insights.Extraction(ctx, "interview-42"))
+fmt.Println(found["id"], external["id"], native["quote_start"], corrected["kind"], cleared["idea_id"], cleared["source_url"], submitted["status"], extraction["status"])
+```
+
+`Insights.List` sends `GET /insights` with `InsightListParams` (`Q`, `Origin` (`gist` or `external`), `SourceName`, `Kind` (`asked` or `struggled`), `IdeaID`, `From` and `To` as `YYYY-MM-DD` calendar dates, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `insights` and metadata comes from `pages`, ordered by newest `said_at` then `id` descending. `total_count` stays on the wire and is not a `Page` field or reader. Server `pages.next` links preserve the filters, omit `access_token` and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching or sending credentials in query parameters; an empty page ends iteration. Date filters are inclusive calendar dates in the workspace timezone. Unknown filters, malformed paging and non-string or NUL filter values are rejected by the server with HTTP 422 `*gist.UnprocessableEntityError`; an unavailable or hidden workspace returns HTTP 404 `*gist.NotFoundError` with `Couldn't find Insight`.
+
+`Insights.Find` sends `GET /insights/:id` and returns the unwrapped `insight` envelope with all server fields and explicit nulls preserved, including `origin`, `quote`, `kind`, `said_at`, `source_name`, `source_url`, `external_id`, `conversation_id`, `message_id`, `quote_start`, `quote_length`, `idea_id`, `contact_id` and `found_by_ai`. The `id` argument is validated locally before any request on `Find` and `Update`. Missing, foreign, hidden or dismissed insights and unavailable workspaces return HTTP 404 `*gist.NotFoundError`.
+
+`Insights.Create` sends `POST /insights` and `Insights.Update` sends `PATCH /insights/:id`, both as flat JSON with no query string and returning the unwrapped `insight` envelope. `InsightParams` carries `Origin`, `Kind`, `Quote`, `SaidAt`, `SourceName` (`*string`), `SourceURL` (`*string`), `ExternalID` (`*string`), `ConversationID`, `MessageID`, `QuoteStart` (`*int`), `QuoteLength` (`*int`), `IdeaID`, `ContactID`, `RequestID` and `Extra`; nested values pass through unchanged and caller inputs are never mutated. External capture uses `Origin: "external"` with `Kind`, `Quote`, `SaidAt` and optional attribution, contact and idea links; Gist evidence uses `Origin: "gist"` with `ConversationID`, `MessageID`, `Quote` and exact integer `QuoteStart`/`QuoteLength` offsets. `QuoteStart` and `QuoteLength` are pointers so an explicit zero offset is sent while nil omits the field; `SourceName`, `SourceURL` and `ExternalID` pointers allow explicit empty strings. Use `Extra` for explicit JSON null: omitting `idea_id` or `source_url` preserves it, while `gist.Extra{"idea_id": nil, "source_url": nil}` clears the links in the PATCH body. The SDK performs no new business validation, never generates a `request_id` and sends a caller-owned `request_id` verbatim; the response omits it. Same key with the same canonical payload replays the existing insight with HTTP 200; a reused key with a different payload or a different key on the same Gist span returns plain `*gist.APIError` with status 409, code `not_unique`, field `request_id` and message `Request already used`. External capture disabled on the server returns HTTP 404 `*gist.NotFoundError` with `Couldn't find Insight`; invalid fields or offsets return HTTP 422 `*gist.UnprocessableEntityError` with code `invalid_record` and `Invalid Feedback parameters`; a 2xx response with an `errors` body raises `*gist.UnprocessableEntityError` retaining status 200.
+
+Insights require OAuth `read_insights` for `List` and `Find` and `write_insights` for `Create` and `Update`, or a workspace API key. Read-only API keys can list and find; their POST and PATCH writes return HTTP 403 `*gist.PermissionError` with `This API key is read only`, while missing scope or missing permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`. On update, omitted fields are preserved, explicit nulls clear `idea_id` (including the merged idea) and external source URL/name/external ID/contact fields; Gist-origin insights accept only `kind` and `idea_id` edits and reject other fields with HTTP 422. Writes are never retried after an uncertain delivery, read timeout, reset or 5xx; 429 responses and pre-connection failures follow the normal retry rules, and GET list/find follow the shared GET retry rules. Never log credentials, insight evidence or quotes.
+
+`Insights.Extract` sends `POST /insights/extractions` with `InsightExtractionParams` (`RequestID`, `Confirm` (`*bool`), `Messages` (`[]map[string]any`) and `Extra`) and returns the unwrapped `extraction` envelope in any state (`queued`, `running`, `completed` or `failed`), preserving server fields such as `status`, `candidates` and `error`. `RequestID` is caller-owned, sent verbatim and never generated or normalized. `Confirm` is a pointer so explicit `false` is sent while nil omits the field, and explicit `true` is required by the server; the SDK never defaults or infers confirmation. `Messages` is an ordered slice of literal `{"from", "text"}` objects passed through without transcript business validation; message order and indices are preserved and caller inputs are never mutated. Missing or false confirmation, missing `request_id`, or invalid fields return HTTP 422 `*gist.UnprocessableEntityError` with code `invalid_record` and message `Invalid Feedback parameters`. Same full key with the same `request_id` and ordered messages replays the existing extraction; a different payload returns plain `*gist.APIError` with status 409, code `not_unique`, field `request_id` and message `Request already used`. The SDK never polls, fetches automatically or resubmits after an uncertain POST: 429 and pre-connection failures follow the normal retry rules, while read timeouts, resets and 5xx responses are not retried. Transcript text, evidence and credentials never appear in client or resource formatting or error messages.
+
+`Insights.Extraction` sends `GET /insights/extractions/:request_id` with the opaque `request_id` percent-encoded once as one path segment (for example `interview-42`), no query or body, and returns the same unwrapped `extraction` envelope in any state. The local `request_id` argument is validated as nonblank and not `.` or `..` before any request. `Insights.Extract` and `Insights.Extraction` are API-key only with no OAuth scope: OAuth tokens get HTTP 401 `*gist.AuthenticationError`. Both require the same full workspace API key; read-only keys get HTTP 403 `*gist.PermissionError` (`This API key is read only` on POST, `Feedback access denied` on GET), and another full key in the same workspace or an unavailable workspace gets HTTP 404 `*gist.NotFoundError` with `Couldn't find Insight_extraction`. Stored extraction results expire one hour after storage or the last state replacement; after expiry lookup returns HTTP 404 and resubmitting the same `request_id` with `Insights.Extract` can queue new work. Lookup follows the shared GET retry rules, including bounded 5xx retries, and never polls or calls `Extract`.
+
+## Boards and roadmap
+
+```go
+// Boards are paging-only: page/per_page, default per_page 50, maximum 60.
+boards := must(client.Boards.List(ctx, gist.BoardListParams{Page: 1, PerPage: 20}))
+for _, board := range boards.Items {
+	fmt.Println(board["id"], board["name"])
+}
+fmt.Println(boards.Pages, boards.HasNextPage())
+board := must(client.Boards.Find(ctx, 3))
+fmt.Println(board["name"])
+
+// List live roadmap posts; optional board_id and status filters plus paging.
+roadmap := must(client.Roadmap.List(ctx, gist.RoadmapListParams{
+	BoardID: 3,
+	Status:  "planned",
+	Page:    1,
+	PerPage: 20,
+}))
+for _, post := range roadmap.Items {
+	fmt.Println(post["id"], post["title"], post["status"])
+}
+fmt.Println(roadmap.Pages, roadmap.HasNextPage())
+post := must(client.Roadmap.Find(ctx, 7))
+fmt.Println(post["id"], post["title"], post["body_html"], post["board_id"], post["votes"], post["published_at"])
+```
+
+`Boards.List` sends `GET /boards` with `BoardListParams` (`Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `boards` and metadata comes from `pages`. `total_count` stays on the wire and is not a `Page` field or reader. `boards.list` is paging only; `Extra` values such as `board_id` or `q` are sent unchanged and rejected by the server with HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), as are malformed paging values such as `page: "02"`. Server `pages.next` links preserve paging, omit credentials and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching; repeated links stop iteration and foreign hosts resolve to the configured base URL. `Boards.Find` sends `GET /boards/:id` and returns the unwrapped `board` map, preserving unknown fields. The `id` argument is validated locally before any request and percent-encoded once as one path segment. Missing boards, unavailable portals and hidden workspaces return HTTP 404 `*gist.NotFoundError` with `Couldn't find Public_roadmap`. Both methods require OAuth `read_ideas` or a workspace API key; read-only keys may read, missing scope or permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`, and invalid server IDs return HTTP 422. Both are GETs and follow the shared GET retry rules.
+
+`Roadmap.List` sends `GET /roadmap` with `RoadmapListParams` (`BoardID`, `Status`, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `roadmap` and metadata comes from `pages`. `BoardID` filters by board, `Status` filters by status, and filters are passed through without local business validation; malformed `board_id`, invalid `status` and unknown filters return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), while an unknown board returns an empty page. The live post records contain the public post `id`, `title`, `body_html`, `board_id`, `status`, `votes` and `published_at` and preserve unknown fields. `total_count` stays on the wire, server next links retain filters and paging, and `NextPage`/`Pager` fetch lazily without prefetching. `Roadmap.Find` sends `GET /roadmap/:post_id` using the public post ID (not the idea ID), validates `post_id` locally before any request, percent-encodes it once and returns the unwrapped `post` map. Missing, draft, unpublished, paused or out-of-window posts return HTTP 404 `*gist.NotFoundError` with `Couldn't find Public_roadmap` without a draft lookup or fallback to `/posts`. Both methods require OAuth `read_ideas` or a workspace API key; read-only keys may read, missing scope or permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`, and both GETs follow the shared GET retry rules.
+
+## Posts and drafts
+
+```go
+// List private Feedback posts filtered by state and idea ID.
+posts := must(client.Posts.List(ctx, gist.PostListParams{
+	State:   "draft",
+	IdeaID:  42,
+	Page:    1,
+	PerPage: 20,
+}))
+for _, post := range posts.Items {
+	fmt.Println(post["id"], post["idea_id"], post["state"], post["version"])
+}
+fmt.Println(posts.Pages, posts.HasNextPage())
+
+// Find one private post; draft and live payloads stay as separate objects.
+draft := must(client.Posts.Find(ctx, 7))
+payload, _ := draft["draft"].(map[string]any)
+fmt.Println(draft["state"], draft["version"], payload["title"], draft["live"])
+
+// Create a draft from a visible idea ID. A duplicate conflicts and never updates.
+created := must(client.Posts.Create(ctx, gist.PostParams{IdeaID: 42}))
+fmt.Println(created["id"], created["state"], created["idea_id"])
+
+// Update replaces the complete draft with the caller's version.
+// Extra preserves explicit JSON null board_id and assignee_id.
+updated := must(client.Posts.Update(ctx, 7, gist.PostParams{
+	Title:    "Export filtered reports",
+	BodyHTML: "<p>Download the selected rows.</p>",
+	Version:  2,
+	Extra:    gist.Extra{"board_id": nil, "assignee_id": nil},
+}))
+updatedDraft, _ := updated["draft"].(map[string]any)
+fmt.Println(updated["version"], updatedDraft["board_id"], updatedDraft["assignee_id"])
+
+// Preview a versioned publish without writing. Inspect the snapshot, warning
+// fields and caller-owned review before asking for explicit human approval.
+preview := must(client.Posts.Preview(ctx, 7, gist.PostPreviewParams{
+	Version: 2,
+	Status:  "planned",
+}))
+previewPost, _ := preview["post"].(map[string]any)
+previewDraft, _ := previewPost["draft"].(map[string]any)
+review, reviewOK := preview["review"].(string)
+fmt.Println(previewDraft["title"], previewPost["version"], preview["status"], preview["idea_status"], preview["names"], preview["links"], preview["audience"])
+if reviewOK && review != "" {
+	// Require a separate explicit approval; never infer it from the preview.
+	fmt.Print("Publish the approved preview? [y/N] ")
+	var publishAnswer string
+	if _, err := fmt.Scanln(&publishAnswer); err == nil && publishAnswer == "y" {
+		published := must(client.Posts.Publish(ctx, 7, gist.PostPublishParams{
+			Version: 2,
+			Status:  "planned",
+			Review:  review,
+		}))
+		fmt.Println(published["state"], published["version"], published["status"])
+	}
+}
+
+// Independently unpublish a different post after inspecting it and asking for
+// separate explicit approval. Unpublish sends only the version.
+publishedPost := must(client.Posts.Find(ctx, 9))
+fmt.Println(publishedPost["id"], publishedPost["state"], publishedPost["version"])
+fmt.Print("Unpublish post 9 at its inspected version? [y/N] ")
+var unpublishAnswer string
+if _, err := fmt.Scanln(&unpublishAnswer); err == nil && unpublishAnswer == "y" {
+	unpublished := must(client.Posts.Unpublish(ctx, 9, gist.PostUnpublishParams{Version: publishedPost["version"]}))
+	fmt.Println(unpublished["state"], unpublished["version"])
+}
+
+// Preview a status change on another post; explicit update_both false is
+// preserved and sent. Inspect it, then require separate explicit approval.
+updateBoth := false
+statusPreview := must(client.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{
+	Version:    4,
+	Status:     "planned",
+	UpdateBoth: &updateBoth,
+}))
+statusReview, statusReviewOK := statusPreview["review"].(string)
+fmt.Println(statusPreview["post"], statusPreview["next_post"], statusPreview["can_update_both"], statusPreview["notification"], statusPreview["stops_release"])
+if statusReviewOK && statusReview != "" {
+	fmt.Print("Apply the approved status change? [y/N] ")
+	var statusAnswer string
+	if _, err := fmt.Scanln(&statusAnswer); err == nil && statusAnswer == "y" {
+		changed := must(client.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{
+			Version:    4,
+			Status:     "planned",
+			UpdateBoth: &updateBoth,
+			Review:     statusReview,
+		}))
+		fmt.Println(changed["status"], changed["version"], changed["state"])
+	}
+}
+```
+
+`Posts.List` sends `GET /posts` with `PostListParams` (`State` (`draft`, `published` or `unpublished`), `IdeaID`, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `posts` and metadata from `pages`. `total_count` stays on the wire and is not a `Page` field or reader. Unknown filters, invalid state, malformed `idea_id` or malformed paging return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), while an unknown positive `idea_id` returns an empty page. Server `pages.next` links preserve `state` and `idea_id` filters, omit credentials and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching; repeated links stop iteration and foreign hosts resolve to the configured base URL.
+
+`Posts.Find` sends `GET /posts/:id`, validates and percent-encodes the `id` once as one path segment, and returns the unwrapped `post` map preserving the state (`draft`, `published` or `unpublished`), integer `version`, `status`, separate `draft` and `live` objects with `title`, `body_html`, `board_id` and `assignee_id` (including null values), `votes` and unknown fields. Missing, hidden or unavailable posts and absent Feedback portals return HTTP 404 `*gist.NotFoundError` with `Couldn't find Post`.
+
+`Posts.Create` sends `POST /posts` with flat `PostParams` (normally only `IdeaID`) and returns the unwrapped `post` envelope. A missing, invalid or extra attribute key returns HTTP 422 `*gist.UnprocessableEntityError`; a missing, foreign or hidden idea returns HTTP 404 `*gist.NotFoundError`; a second current post for the same idea returns plain `*gist.APIError` with status 409, code `not_valid`, field `post` and message `Feedback changed or already exists`, never an update.
+
+`Posts.Update` sends `PATCH /posts/:id` with the complete flat draft (`Title`, `BodyHTML`, `BoardID`, `AssigneeID`, `Version`; all five keys are required by the server) and returns the unwrapped updated `post`. `BoardID` and `AssigneeID` are nullable: pass `Extra: gist.Extra{"board_id": nil, "assignee_id": nil}` to send explicit JSON nulls and clear them; because non-pointer string fields omit empty values, pass `Extra: gist.Extra{"body_html": ""}` to send an empty `body_html` in the full draft; omitting fields or adding extra keys returns HTTP 422. A stale or mismatched version returns plain `*gist.APIError` with status 409, code `not_valid` and message `Feedback changed or already exists`. `Posts.Create` and `Posts.Update` retry 429 and pre-connection failures only and are never retried after uncertain delivery, read timeout, reset or 5xx. `Posts.List` and `Posts.Find` follow the shared GET retry rules.
+
+`Posts.Preview` sends `POST /posts/:id/preview` with flat `PostPreviewParams` (`Version`, `Status` and `Extra`) and returns the unwrapped `preview` map with `post` (the publication snapshot), `status`, `idea_status`, `audience`, `names`, `image_alts`, `links`, `images` and the caller-owned `review`, preserving unknown fields. It performs no write. `Posts.Publish` sends `POST /posts/:id/publish` with flat `PostPublishParams` (`Version`, `Status`, `Review` and `Extra`) and returns the unwrapped published `post` with `state` `published` and `live` copied from the reviewed draft. The review must come from the matching preview for the same post, version, status and snapshot. A stale or mismatched review or version, stale version, or published status conflict returns plain `*gist.APIError` with status 409, code `not_valid` and message `Feedback changed or already exists` without retrying or refreshing the preview. Callers must inspect previews and require separate explicit human approval before publishing; the SDK never infers approval, review, status or version.
+
+`Posts.Unpublish` sends `POST /posts/:id/unpublish` with flat `PostUnpublishParams` (`Version` and `Extra`) and returns the unwrapped `post` with `state` `unpublished`, the same status, draft and live fields, and version incremented. Send only the version; status, review or extra keys are rejected by the server with HTTP 422. A stale version or a post not in state `published` returns plain `*gist.APIError` with status 409. Unpublish is independent of publish and must have its own explicit human approval; writes are never retried after uncertain delivery, read timeout, reset or 5xx.
+
+`Posts.StatusPreview` sends `POST /posts/:id/status_preview` with flat `PostStatusParams` (`Version`, `Status`, `UpdateBoth` and `Extra`) and returns the unwrapped `preview` map with `topic_id`, `idea`, `next_idea`, `post`, `next_post`, `state`, `live_title`, `can_update_both`, `notification`, `review`, `stops_release` and `shared_release`. `UpdateBoth` is a `*bool` so explicit `false` is sent and preserved while `nil` omits it. `Posts.ChangeStatus` sends `POST /posts/:id/change_status` with the same flat `PostStatusParams` plus the caller-approved `Review` from the matching status preview and returns the unwrapped updated `post`. The same version, status and `update_both` must be used for preview and change; a stale or mismatched review or version, an `update_both` conflict, or a draft or unpublished post returns plain `*gist.APIError` with status 409 without refreshing the preview or writing. Missing or invalid keys, non-positive or non-integer version, invalid status, non-boolean `update_both`, missing or blank review and nested values return HTTP 422 `*gist.UnprocessableEntityError` with `invalid_record` and `Invalid Feedback parameters`; the SDK never infers or repairs version, status, review or `update_both`.
+
+All `Posts` operations validate path ids locally before any I/O and percent-encode each segment once, validate `Preview`, `Publish`, `Unpublish`, `StatusPreview` and `ChangeStatus` inputs only via the server, and retry 429 and pre-connection failures only; writes are never retried after uncertain delivery, read timeout, reset or 5xx and never chain a follow-up request. Every `Posts` operation, including `List` and `Find`, requires OAuth scope `publish_feedback` or a full workspace API key. Read-only API keys get HTTP 403 `*gist.PermissionError` even on GET (`Feedback access denied`) and `This API key is read only` on writes; OAuth tokens without `publish_feedback` get HTTP 403 `Feedback access denied`; missing or invalid credentials get HTTP 401 `*gist.AuthenticationError`. The SDK never infers approval, review, version, status or `update_both`, never chains previews into actions, never refreshes stale reviews and never polls.
+
 ## Assets
 
 ```go
@@ -639,9 +1240,24 @@ must(client.NewsItems.Update(ctx, 1, 4, gist.NewsItemParams{
 	Translations: map[string]any{"en": map[string]any{"title": "Updated reports"}},
 }))
 must(client.NewsItems.Delete(ctx, 1, 4))
+
+// Preview shipping ordered ideas in a news center without publishing
+shipPostsOnPublish := false
+preview := must(client.NewsItems.ShippingPreview(ctx, 3, gist.NewsItemShippingPreviewParams{
+	IdeaIDs:            []any{42, 57},
+	ShipPostsOnPublish: &shipPostsOnPublish,
+}))
+if changes, ok := preview["changes"].([]any); ok {
+	for _, change := range changes {
+		item, _ := change.(map[string]any)
+		fmt.Println("inspect the preview changes, never log the review:", item["topic_id"], item["idea"], item["next_idea"], item["post"], item["next_post"], item["state"])
+	}
+}
 ```
 
 `NewsItemParams` uses pointers for optional string and boolean fields (`Status`, `CoverImageURL`, `IsPinned`, `SendAsPost`, `ReactionsEnabled`, `DeliverSilently`) so `ptr(false)` or `ptr("")` is sent explicitly, and `any` fields for timestamps (`ScheduledAt`, `ExpirationAt`, `PublishedAt`). `Labels` is a string slice; a non-nil empty slice sends `[]` to clear labels. Use `Extra` for explicit JSON `null`. News centers are not paginated. News item statuses are server-validated (`draft`, `scheduled`, `live`, `paused`, `expired`); deletes return the whole `{"message": ...}` body. News operations are API key only.
+
+`news_items.shipping_preview` (`NewsItems.ShippingPreview`) sends `POST /news_centers/:news_center_id/news_items/shipping_preview` with `NewsItemShippingPreviewParams` (`IdeaIDs`, `ShipPostsOnPublish` and `Extra`) and returns the unwrapped `preview` map with `review`, ordered `changes` (`topic_id`, `idea`, `next_idea`, `post`, `next_post`, `state`, `live_title`, `can_update_both`, `notification`, `stops_release`, `shared_release`) and unknown server fields preserved. Only the news center slug ID is in the path; there is no news item ID. `IdeaIDs` is an ordered `[]any` passed through literally, so duplicates, counts and malformed values are left to the server and return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid News shipping parameters`). `ShipPostsOnPublish` is a `*bool` so explicit `false` is sent and preserved while `nil` omits the field. `shipping_review` is rejected locally with `*gist.ArgumentError` (`shipping_review is not accepted`) before any I/O, including when supplied in `Extra`, without mutating caller inputs; it is never sent. Missing, blank, dot or dot-dot news center IDs are rejected locally and the slug is percent-encoded once; missing or foreign centers and hidden ideas return HTTP 404. Only a full workspace API key with publish access is accepted: OAuth tokens return HTTP 401 `*gist.AuthenticationError` and read-only keys return HTTP 403 `*gist.PermissionError` (`This API key is read only`). The call publishes and creates nothing, never chains a follow-up request, and retries only 429 and pre-connection failures, never after uncertain delivery, read timeout, reset or 5xx.
 
 ## Ecommerce
 
@@ -735,7 +1351,7 @@ The workspace comes from the authenticated credential; there is no public worksp
 
 ## Pagination
 
-List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds the object records. The typed pager iterates those objects. Use `Page.RawRecords()` for a shallow copy of the complete records array, including any unexpected scalar or null entries. `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}`) produces an empty page.
+List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds the object records. The typed pager iterates those objects. Use `Page.RawRecords()` for a shallow copy of the complete records array, including any unexpected scalar or null entries. `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `TicketTypes.List`, `TicketStates.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}` or `tickets: {}`) produces an empty page.
 
 A page supports local access without I/O: `Len()`, `Empty()`, `At(index)`, `Records()` (a slice copy), `Items`, `Pages`, `HasNextPage()`, explicit `NextPage(ctx)`, and lazy pagers `Pager().Next(ctx)` (Go 1.22+) and `Page.All(ctx)`/`Pager().All(ctx)` (Go 1.23+).
 
@@ -813,7 +1429,7 @@ for {
 }
 ```
 
-`NextPage` and lazy paging also work for conversations because they follow `pages["next"]`, which already carries the cursor and filters. Invalid or mismatched cursor queries return HTTP 400 `*gist.BadRequestError` with the server message. `Conversations.Search` preserves its POST body across pages; see [Search](#search). `Articles.Search` drops filters from server links; see the workaround under [Articles and collections](#articles-and-collections).
+`NextPage` and lazy paging also work for conversations because they follow `pages["next"]`, which already carries the cursor and filters. Invalid or mismatched cursor queries return HTTP 400 `*gist.BadRequestError` with the server message. `Conversations.Search` preserves its POST body across pages; see [Search](#search). `Tickets.Search` does the same; see [Tickets](#tickets). `Articles.Search` drops filters from server links; see the workaround under [Articles and collections](#articles-and-collections).
 
 ## Errors
 
@@ -826,7 +1442,7 @@ API and transport failures implement `error` and match the base `*gist.Error` th
 | `*gist.APIError` | any non-2xx | Base API error; other statuses including 409, 413 and 3xx return it directly. Fields: `Status int`, `Headers map[string][]string` (lowercase names, all values preserved), `Body string` (raw response body), `Errors []map[string]any` (only object entries), `Code any`, `Message string`. |
 | `*gist.BadRequestError` | 400 | Wraps `*APIError` via `Unwrap`. |
 | `*gist.AuthenticationError` | 401 | Invalid token, or an OAuth token on a resource it cannot access. |
-| `*gist.PermissionError` | 403 | Also returned when a read-only API key attempts a write other than `conversations.search`. |
+| `*gist.PermissionError` | 403 | Also returned when a read-only API key calls an operation outside the allowlisted GET and POST search operations, including `Posts.List`, `Posts.Find` and `Insights.Extraction` GET requests (`Feedback access denied`) and guard-blocked writes (`This API key is read only`). |
 | `*gist.NotFoundError` | 404 | |
 | `*gist.UnprocessableEntityError` | 422, or 2xx with `errors` | Also returned when the API answers 2xx with an `errors` body instead of the expected record, list key or whole-body marker (`Status` stays the real status, usually 200). |
 | `*gist.RateLimitError` | 429 | Adds `Limit *int` and `ResetAt *time.Time` parsed from lowercase `x-ratelimit-limit` and `x-ratelimit-reset`; invalid or absent values are nil. `ResetAt` is UTC. |
@@ -837,7 +1453,7 @@ To construct API errors in tests, use `NewAPIError`, `NewAPIErrorFromResponse` o
 
 **Raw bodies are sensitive.** The client redacts its own access token from error messages, response bodies, header values and structured error fields if the server echoes it. Other private data may remain. Avoid logging these fields or the underlying network error, which can include lookup queries.
 
-Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record, list key or whole-body marker and gets that instead, it returns `*gist.UnprocessableEntityError` whose `Status` is 200 and whose message is the first error message, or `The API returned errors with HTTP 200` when none is usable. The presence of the expected key wins even if `errors` is present. Whole-body methods without a marker (`Contacts.BatchStatus`, `SubscriptionTypes.Subscribe`, `SubscriptionTypes.Unsubscribe`, `Forms.Subscribe`, `Campaigns.Subscribe`, `Campaigns.Unsubscribe`) return such bodies unchanged. Whole-body marker operations (`Client.TokenInfo` expects `workspace_id`, `Contacts.BatchCreate` expects `batch_id`, and deletes of articles, collections and news items expect `message`) return the same `UnprocessableEntityError`.
+Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record, list key or whole-body marker and gets that instead, it returns `*gist.UnprocessableEntityError` whose `Status` is 200 and whose message is the first error message, or `The API returned errors with HTTP 200` when none is usable. The presence of the expected key wins even if `errors` is present. Whole-body methods without a marker (`Contacts.BatchStatus`, `SubscriptionTypes.Subscribe`, `SubscriptionTypes.Unsubscribe`, `Forms.Subscribe`, `Campaigns.Subscribe`, `Campaigns.Unsubscribe`) return such bodies unchanged. Whole-body marker operations (`Client.TokenInfo` expects `workspace_id`, `Contacts.BatchCreate` expects `batch_id`, `Collections.UpdateContents` and `HelpCenter.UpdateContents` expect `success`, `ArticleRedirects.Delete` expects `deleted`, and deletes of articles, collections and news items expect `message`) return the same `UnprocessableEntityError`.
 
 Error messages use the first structured error's `code` and non-empty `message`, then the first useful string when there are no object entries, then top-level `errors` string, top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for 2xx error bodies). Non-JSON error bodies preserve the raw body and fallback status message. Invalid UTF-8 is replaced with U+FFFD. An empty or whitespace-only 2xx response returns a nil map for object methods (or an empty page for list methods) before envelope wrapping. Invalid non-empty JSON in a 2xx response returns plain `*gist.APIError` with `Message: "Invalid JSON in response (HTTP <status>)"`, raw body, headers and no retry.
 
@@ -896,7 +1512,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (130 operations and 442 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (189 operations and 560 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>
@@ -905,7 +1521,7 @@ go run ./cmd/parity <path-to-contract.md>
 The release metadata tests check `Version`, the dated `CHANGELOG.md` section, the MIT license, README coverage and the CI workflow. To verify a tag against `Version` and the changelog locally without pushing anything:
 
 ```sh
-GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.0.0 go test -count=1 -run TestReleaseMetadata .
+GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.1.0 go test -count=1 -run TestReleaseMetadata .
 ```
 
 ### Live smoke check

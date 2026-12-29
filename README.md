@@ -2,7 +2,7 @@
 
 A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, boards, roadmap, posts, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 183 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 188 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -152,7 +152,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create`, `IdeaIssues.Refresh` and `IdeaIssues.Unlink` need `write_ideas`, with `publish_feedback` also required for `Refresh`, `StatusEvent` and `Unlink` when the link controls sync; `IdeaIssues.Update` needs `publish_feedback`; `IdeaIssues.StatusEvent` requires a token from the linked provider application's Gist OAuth grant with `write_ideas`; read-only keys can list and search) | Yes |
 | `insights` (`Insights.List` and `Insights.Find` need `read_insights`; `Insights.Create` and `Insights.Update` need `write_insights`; read-only keys can list and find only; `Insights.Extract` and `Insights.Extraction` are API-key only with no OAuth scope, so OAuth tokens get 401) | Yes |
 | `boards`, `roadmap` (`Boards.List`, `Boards.Find`, `Roadmap.List` and `Roadmap.Find` need `read_ideas`; read-only keys can read) | Yes |
-| `posts` (`Posts.List`, `Posts.Find`, `Posts.Create` and `Posts.Update` need `publish_feedback`; API keys must be full workspace keys because read-only keys get 403 even on GET) | Yes |
+| `posts` (`Posts.List`, `Posts.Find`, `Posts.Create`, `Posts.Update`, `Posts.Preview`, `Posts.Publish`, `Posts.Unpublish`, `Posts.StatusPreview` and `Posts.ChangeStatus` need `publish_feedback`; API keys must be full workspace keys because read-only keys get 403 even on GET) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -1127,6 +1127,65 @@ updated := must(client.Posts.Update(ctx, 7, gist.PostParams{
 }))
 updatedDraft, _ := updated["draft"].(map[string]any)
 fmt.Println(updated["version"], updatedDraft["board_id"], updatedDraft["assignee_id"])
+
+// Preview a versioned publish without writing. Inspect the snapshot, warning
+// fields and caller-owned review before asking for explicit human approval.
+preview := must(client.Posts.Preview(ctx, 7, gist.PostPreviewParams{
+	Version: 2,
+	Status:  "planned",
+}))
+previewPost, _ := preview["post"].(map[string]any)
+previewDraft, _ := previewPost["draft"].(map[string]any)
+review, reviewOK := preview["review"].(string)
+fmt.Println(previewDraft["title"], previewPost["version"], preview["status"], preview["idea_status"], preview["review"])
+if reviewOK && review != "" {
+	// Require a separate explicit approval; never infer it from the preview.
+	fmt.Print("Publish the approved preview? [y/N] ")
+	var publishAnswer string
+	if _, err := fmt.Scanln(&publishAnswer); err == nil && publishAnswer == "y" {
+		published := must(client.Posts.Publish(ctx, 7, gist.PostPublishParams{
+			Version: 2,
+			Status:  "planned",
+			Review:  review,
+		}))
+		fmt.Println(published["state"], published["version"], published["status"])
+	}
+}
+
+// Independently unpublish a different post after inspecting it and asking for
+// separate explicit approval. Unpublish sends only the version.
+publishedPost := must(client.Posts.Find(ctx, 9))
+fmt.Println(publishedPost["id"], publishedPost["state"], publishedPost["version"])
+fmt.Print("Unpublish post 9 at its inspected version? [y/N] ")
+var unpublishAnswer string
+if _, err := fmt.Scanln(&unpublishAnswer); err == nil && unpublishAnswer == "y" {
+	unpublished := must(client.Posts.Unpublish(ctx, 9, gist.PostUnpublishParams{Version: 4}))
+	fmt.Println(unpublished["state"], unpublished["version"])
+}
+
+// Preview a status change on another post; explicit update_both false is
+// preserved and sent. Inspect it, then require separate explicit approval.
+updateBoth := false
+statusPreview := must(client.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{
+	Version:    4,
+	Status:     "planned",
+	UpdateBoth: &updateBoth,
+}))
+statusReview, statusReviewOK := statusPreview["review"].(string)
+fmt.Println(statusPreview["post"], statusPreview["next_post"], statusPreview["can_update_both"], statusPreview["review"])
+if statusReviewOK && statusReview != "" {
+	fmt.Print("Apply the approved status change? [y/N] ")
+	var statusAnswer string
+	if _, err := fmt.Scanln(&statusAnswer); err == nil && statusAnswer == "y" {
+		changed := must(client.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{
+			Version:    4,
+			Status:     "planned",
+			UpdateBoth: &updateBoth,
+			Review:     statusReview,
+		}))
+		fmt.Println(changed["status"], changed["version"], changed["state"])
+	}
+}
 ```
 
 `Posts.List` sends `GET /posts` with `PostListParams` (`State` (`draft`, `published` or `unpublished`), `IdeaID`, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `posts` and metadata from `pages`. `total_count` stays on the wire and is not a `Page` field or reader. Unknown filters, invalid state, malformed `idea_id` or malformed paging return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid Feedback parameters`), while an unknown positive `idea_id` returns an empty page. Server `pages.next` links preserve `state` and `idea_id` filters, omit credentials and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching; repeated links stop iteration and foreign hosts resolve to the configured base URL.
@@ -1137,7 +1196,13 @@ fmt.Println(updated["version"], updatedDraft["board_id"], updatedDraft["assignee
 
 `Posts.Update` sends `PATCH /posts/:id` with the complete flat draft (`Title`, `BodyHTML`, `BoardID`, `AssigneeID`, `Version`; all five keys are required by the server) and returns the unwrapped updated `post`. `BoardID` and `AssigneeID` are nullable: pass `Extra: gist.Extra{"board_id": nil, "assignee_id": nil}` to send explicit JSON nulls and clear them; omitting fields or adding extra keys returns HTTP 422. A stale or mismatched version returns plain `*gist.APIError` with status 409, code `not_valid` and message `Feedback changed or already exists`. `Posts.Create` and `Posts.Update` retry 429 and pre-connection failures only and are never retried after uncertain delivery, read timeout, reset or 5xx. `Posts.List` and `Posts.Find` follow the shared GET retry rules.
 
-Every `Posts` operation, including `List` and `Find`, requires OAuth scope `publish_feedback` or a full workspace API key. Read-only API keys get HTTP 403 `*gist.PermissionError` even on GET (`Feedback access denied`) and `This API key is read only` on writes; OAuth tokens without `publish_feedback` get HTTP 403 `Feedback access denied`; missing or invalid credentials get HTTP 401 `*gist.AuthenticationError`. The SDK never publishes, previews, unpublishes, changes status, polls or chains a follow-up request.
+`Posts.Preview` sends `POST /posts/:id/preview` with flat `PostPreviewParams` (`Version`, `Status` and `Extra`) and returns the unwrapped `preview` map with `post` (the publication snapshot), `status`, `idea_status`, `audience`, `names`, `image_alts`, `links`, `images` and the caller-owned `review`, preserving unknown fields. It performs no write. `Posts.Publish` sends `POST /posts/:id/publish` with flat `PostPublishParams` (`Version`, `Status`, `Review` and `Extra`) and returns the unwrapped published `post` with `state` `published` and `live` copied from the reviewed draft. The review must come from the matching preview for the same post, version, status and snapshot. A stale or mismatched review or version, stale version, or published status conflict returns plain `*gist.APIError` with status 409, code `not_valid` and message `Feedback changed or already exists` without retrying or refreshing the preview. Callers must inspect previews and require separate explicit human approval before publishing; the SDK never infers approval, review, status or version.
+
+`Posts.Unpublish` sends `POST /posts/:id/unpublish` with flat `PostUnpublishParams` (`Version` and `Extra`) and returns the unwrapped `post` with `state` `unpublished`, the same status, draft and live fields, and version incremented. Send only the version; status, review or extra keys are rejected by the server with HTTP 422. A stale version or a post not in state `published` returns plain `*gist.APIError` with status 409. Unpublish is independent of publish and must have its own explicit human approval; writes are never retried after uncertain delivery, read timeout, reset or 5xx.
+
+`Posts.StatusPreview` sends `POST /posts/:id/status_preview` with flat `PostStatusParams` (`Version`, `Status`, `UpdateBoth` and `Extra`) and returns the unwrapped `preview` map with `topic_id`, `idea`, `next_idea`, `post`, `next_post`, `state`, `live_title`, `can_update_both`, `notification`, `review`, `stops_release` and `shared_release`. `UpdateBoth` is a `*bool` so explicit `false` is sent and preserved while `nil` omits it. `Posts.ChangeStatus` sends `POST /posts/:id/change_status` with the same flat `PostStatusParams` plus the caller-approved `Review` from the matching status preview and returns the unwrapped updated `post`. The same version, status and `update_both` must be used for preview and change; a stale or mismatched review or version, an `update_both` conflict, or a draft or unpublished post returns plain `*gist.APIError` with status 409 without refreshing the preview or writing. Missing or invalid keys, non-positive or non-integer version, invalid status, non-boolean `update_both`, missing or blank review and nested values return HTTP 422 `*gist.UnprocessableEntityError` with `invalid_record` and `Invalid Feedback parameters`; the SDK never infers or repairs version, status, review or `update_both`.
+
+All `Posts` operations validate path ids locally before any I/O and percent-encode each segment once, validate `Preview`, `Publish`, `Unpublish`, `StatusPreview` and `ChangeStatus` inputs only via the server, and retry 429 and pre-connection failures only; writes are never retried after uncertain delivery, read timeout, reset or 5xx and never chain a follow-up request. Every `Posts` operation, including `List` and `Find`, requires OAuth scope `publish_feedback` or a full workspace API key. Read-only API keys get HTTP 403 `*gist.PermissionError` even on GET (`Feedback access denied`) and `This API key is read only` on writes; OAuth tokens without `publish_feedback` get HTTP 403 `Feedback access denied`; missing or invalid credentials get HTTP 401 `*gist.AuthenticationError`. The SDK never infers approval, review, version, status or `update_both`, never chains previews into actions, never refreshes stale reviews and never polls.
 
 ## Assets
 
@@ -1432,7 +1497,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (183 operations and 548 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (188 operations and 558 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

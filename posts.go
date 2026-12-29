@@ -34,6 +34,48 @@ type PostParams struct {
 	Extra      Extra
 }
 
+// PostPreviewParams are the flat attributes for Posts.Preview: Version is the
+// current post version and Status is the target idea/publication status. Extra
+// is merged first, typed fields override it and values pass through literally.
+// The SDK performs no business validation and never infers a version, status or
+// approval.
+type PostPreviewParams struct {
+	Version any
+	Status  string
+	Extra   Extra
+}
+
+// PostPublishParams are the flat attributes for Posts.Publish: Version, Status
+// and the caller-approved Review returned by Posts.Preview. The SDK never
+// infers, previews, refreshes or resubmits a review.
+type PostPublishParams struct {
+	Version any
+	Status  string
+	Review  string
+	Extra   Extra
+}
+
+// PostUnpublishParams are the flat attributes for Posts.Unpublish: only
+// Version is sent. Extra merges arbitrary keys for the server to validate.
+type PostUnpublishParams struct {
+	Version any
+	Extra   Extra
+}
+
+// PostStatusParams are the flat attributes for Posts.StatusPreview and
+// Posts.ChangeStatus. Version is the current post version, Status the target
+// idea status and UpdateBoth is a pointer so explicit false is sent and
+// preserved while nil omits the field. Review is the caller-approved review
+// returned by StatusPreview and required by ChangeStatus; the SDK never
+// infers, refreshes or resubmits it.
+type PostStatusParams struct {
+	Version    any
+	Status     string
+	UpdateBoth *bool
+	Review     string
+	Extra      Extra
+}
+
 func postListQuery(options PostListParams) map[string]any {
 	typed := make(map[string]any)
 	if options.State != "" {
@@ -57,6 +99,46 @@ func postBody(params PostParams) map[string]any {
 	contentSetAny(typed, "board_id", params.BoardID)
 	contentSetAny(typed, "assignee_id", params.AssigneeID)
 	contentSetAny(typed, "version", params.Version)
+	return mergeExtra(params.Extra, typed, nil)
+}
+
+func postPreviewBody(params PostPreviewParams) map[string]any {
+	typed := make(map[string]any)
+	contentSetAny(typed, "version", params.Version)
+	if params.Status != "" {
+		typed["status"] = params.Status
+	}
+	return mergeExtra(params.Extra, typed, nil)
+}
+
+func postPublishBody(params PostPublishParams) map[string]any {
+	typed := make(map[string]any)
+	contentSetAny(typed, "version", params.Version)
+	if params.Status != "" {
+		typed["status"] = params.Status
+	}
+	if params.Review != "" {
+		typed["review"] = params.Review
+	}
+	return mergeExtra(params.Extra, typed, nil)
+}
+
+func postUnpublishBody(params PostUnpublishParams) map[string]any {
+	typed := make(map[string]any)
+	contentSetAny(typed, "version", params.Version)
+	return mergeExtra(params.Extra, typed, nil)
+}
+
+func postStatusBody(params PostStatusParams) map[string]any {
+	typed := make(map[string]any)
+	contentSetAny(typed, "version", params.Version)
+	if params.Status != "" {
+		typed["status"] = params.Status
+	}
+	contentSetBool(typed, "update_both", params.UpdateBoth)
+	if params.Review != "" {
+		typed["review"] = params.Review
+	}
 	return mergeExtra(params.Extra, typed, nil)
 }
 
@@ -108,4 +190,71 @@ func (p *Posts) Update(ctx context.Context, id any, params PostParams) (map[stri
 		return nil, err
 	}
 	return p.writeObject(ctx, "PATCH", path, postBody(params), "post", true)
+}
+
+// Preview calls POST /posts/:id/preview with the flat version and status
+// attributes and returns the unwrapped preview without writing. The preview
+// includes the post snapshot and caller-owned review; callers must inspect it
+// and obtain explicit human approval before calling Publish with the same
+// version and status. The SDK never publishes, chains requests or infers
+// approval.
+func (p *Posts) Preview(ctx context.Context, id any, params PostPreviewParams) (map[string]any, error) {
+	base, err := requirePath("/posts", pathID{name: "id", value: id})
+	if err != nil {
+		return nil, err
+	}
+	return p.writeObject(ctx, "POST", base+"/preview", postPreviewBody(params), "preview", true)
+}
+
+// Publish calls POST /posts/:id/publish with the flat version, status and
+// caller-approved review from Preview and returns the unwrapped published post
+// envelope. A stale or mismatched review or version returns plain *APIError
+// with status 409; writes are never retried after uncertain delivery, read
+// timeout, reset or 5xx and the SDK never refreshes the preview.
+func (p *Posts) Publish(ctx context.Context, id any, params PostPublishParams) (map[string]any, error) {
+	base, err := requirePath("/posts", pathID{name: "id", value: id})
+	if err != nil {
+		return nil, err
+	}
+	return p.writeObject(ctx, "POST", base+"/publish", postPublishBody(params), "post", true)
+}
+
+// Unpublish calls POST /posts/:id/unpublish with only the flat version and
+// returns the unwrapped post envelope. Status, review or extra keys are sent
+// only through Extra and rejected by the server; writes are never retried after
+// uncertain delivery, read timeout, reset or 5xx.
+func (p *Posts) Unpublish(ctx context.Context, id any, params PostUnpublishParams) (map[string]any, error) {
+	base, err := requirePath("/posts", pathID{name: "id", value: id})
+	if err != nil {
+		return nil, err
+	}
+	return p.writeObject(ctx, "POST", base+"/unpublish", postUnpublishBody(params), "post", true)
+}
+
+// StatusPreview calls POST /posts/:id/status_preview with the flat version,
+// status and optional strict boolean update_both and returns the unwrapped
+// preview without writing. Explicit false update_both is preserved and never
+// omitted or defaulted. Callers must inspect the preview and obtain explicit
+// human approval before calling ChangeStatus with the same version, status and
+// update_both and the returned review.
+func (p *Posts) StatusPreview(ctx context.Context, id any, params PostStatusParams) (map[string]any, error) {
+	base, err := requirePath("/posts", pathID{name: "id", value: id})
+	if err != nil {
+		return nil, err
+	}
+	return p.writeObject(ctx, "POST", base+"/status_preview", postStatusBody(params), "preview", true)
+}
+
+// ChangeStatus calls POST /posts/:id/change_status with the flat version,
+// status, optional strict boolean update_both and caller-approved review from
+// StatusPreview and returns the unwrapped updated post envelope. A stale or
+// mismatched review or version returns plain *APIError with status 409; the
+// SDK never infers a review or version, refreshes the preview or resubmits the
+// change.
+func (p *Posts) ChangeStatus(ctx context.Context, id any, params PostStatusParams) (map[string]any, error) {
+	base, err := requirePath("/posts", pathID{name: "id", value: id})
+	if err != nil {
+		return nil, err
+	}
+	return p.writeObject(ctx, "POST", base+"/change_status", postStatusBody(params), "post", true)
 }

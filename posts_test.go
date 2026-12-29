@@ -27,9 +27,27 @@ const postsNull7JSON = `{"id":7,"idea_id":42,"state":"draft","version":4,"status
 
 const postsNull8JSON = `{"id":8,"idea_id":42,"state":"draft","version":4,"status":"planned","draft":{"title":"Export filtered reports","body_html":"<p>Download the selected rows.</p>","board_id":null,"assignee_id":null},"live":null,"votes":12}`
 
+const postsPublished7JSON = `{"id":7,"idea_id":42,"state":"published","version":3,"status":"planned","draft":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"live":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"votes":12}`
+
+const postsUnpublished8JSON = `{"id":8,"idea_id":57,"state":"unpublished","version":5,"status":"in_progress","draft":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"live":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"votes":8}`
+
+const postsChanged8JSON = `{"id":8,"idea_id":57,"state":"published","version":5,"status":"planned","draft":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"live":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"votes":8}`
+
+const postsPreviewJSON = `{"post":` + postsDraft7JSON + `,"status":"planned","idea_status":"open","audience":{"news_center_id":null,"ideas_on":true,"roadmap_on":true,"show_considering":false,"site_live":false},"names":[],"image_alts":[],"links":[],"images":0,"review":"post-review-token-7"}`
+
+const postsStatusPreviewJSON = `{"topic_id":57,"idea":"planned","next_idea":"planned","post":"in_progress","next_post":"planned","state":"published","live_title":"Scheduled exports","can_update_both":true,"notification":"followers","review":"status-review-token-8","stops_release":false,"shared_release":false}`
+
 const postsConflictJSON = `{"errors":[{"code":"not_valid","field":"post","value":null,"message":"Feedback changed or already exists"}]}`
 
 const postsInvalidJSON = `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
+
+const postsReadonlyJSON = `{"errors":[{"code":"action_forbidden","message":"This API key is read only"}]}`
+
+const postsForbiddenJSON = `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
+
+const postsMissingJSON = `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find Post"}]}`
+
+const postsUnavailableJSON = `{"status":"error","errors":"Unavailable"}`
 
 func newPostsClient(t *testing.T, token, baseURL string, opts ...gist.Option) *gist.Client {
 	t.Helper()
@@ -870,6 +888,979 @@ func TestRES416(t *testing.T) {
 	}
 }
 
+type postsWantRequest struct {
+	uri  string
+	auth string
+	body string
+}
+
+func assertPostsRequests(t *testing.T, server *captureServer, want []postsWantRequest) {
+	t.Helper()
+	requests := server.Requests()
+	if len(requests) != len(want) {
+		t.Fatalf("requests=%d, want %d", len(requests), len(want))
+	}
+	for i, expected := range want {
+		request := requests[i]
+		if request.Method != http.MethodPost || request.RequestURI != expected.uri {
+			t.Fatalf("request %d=%#v, want POST %s", i, request, expected.uri)
+		}
+		if request.Header.Get("Authorization") != expected.auth {
+			t.Fatalf("request %d Authorization=%q, want %q", i, request.Header.Get("Authorization"), expected.auth)
+		}
+		if request.Header.Get("Accept") != "application/json" {
+			t.Fatalf("request %d Accept=%q", i, request.Header.Get("Accept"))
+		}
+		contentAssertJSONBody(t, request, expected.body)
+	}
+}
+
+func assertPostsNoTokenFormatting(t *testing.T, clients ...*gist.Client) {
+	t.Helper()
+	for _, client := range clients {
+		for _, formatted := range []string{
+			client.String(), client.GoString(), client.Posts.String(), client.Posts.GoString(),
+		} {
+			for _, secret := range []string{"tok", "sk-gist-read-only", "oauth-no-publish"} {
+				if strings.Contains(formatted, secret) {
+					t.Fatalf("formatted value %q leaked %q", formatted, secret)
+				}
+			}
+		}
+	}
+}
+
+func requirePostsUnprocessable(t *testing.T, err error) {
+	t.Helper()
+	unprocessable, ok := err.(*gist.UnprocessableEntityError)
+	if !ok || unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "invalid_record" || unprocessable.Message != "Invalid Feedback parameters" {
+		t.Fatalf("err=%#v, want UnprocessableEntityError 422 invalid_record Invalid Feedback parameters", err)
+	}
+}
+
+func requirePostsConflict(t *testing.T, err error) {
+	t.Helper()
+	apiErr, ok := err.(*gist.APIError)
+	if !ok {
+		t.Fatalf("got %T: %v, want plain *gist.APIError", err, err)
+	}
+	if apiErr.Status != http.StatusConflict || apiErr.Code != "not_valid" || apiErr.Message != "Feedback changed or already exists" {
+		t.Fatalf("status=%d code=%#v message=%q", apiErr.Status, apiErr.Code, apiErr.Message)
+	}
+	assertEqual(t, apiErr.Errors, []map[string]any{{
+		"code":    "not_valid",
+		"field":   "post",
+		"value":   nil,
+		"message": "Feedback changed or already exists",
+	}})
+}
+
+func requirePostsNotFound(t *testing.T, err error) {
+	t.Helper()
+	notFound, ok := err.(*gist.NotFoundError)
+	if !ok || notFound.Status != http.StatusNotFound || notFound.Code != "not_found" || notFound.Message != "Couldn't find Post" {
+		t.Fatalf("err=%#v, want NotFoundError 404 not_found Couldn't find Post", err)
+	}
+}
+
+func requirePostsPermission(t *testing.T, err error, message string) {
+	t.Helper()
+	permission, ok := err.(*gist.PermissionError)
+	if !ok || permission.Status != http.StatusForbidden || permission.Code != "action_forbidden" || permission.Message != message {
+		t.Fatalf("err=%#v, want PermissionError 403 action_forbidden %q", err, message)
+	}
+}
+
+func requirePostsServerError(t *testing.T, err error) {
+	t.Helper()
+	serverError, ok := err.(*gist.ServerError)
+	if !ok || serverError.Status != http.StatusServiceUnavailable || serverError.Message != "Unavailable" {
+		t.Fatalf("err=%#v, want ServerError 503 Unavailable", err)
+	}
+}
+
+func requirePostsTimeoutConnection(t *testing.T, err error) {
+	t.Helper()
+	connErr, ok := err.(*gist.ConnectionError)
+	if !ok {
+		t.Fatalf("got %T: %v, want ConnectionError", err, err)
+	}
+	if !isTimeoutChain(connErr.Cause) {
+		t.Fatalf("cause=%T %v, want timeout cause", connErr.Cause, connErr.Cause)
+	}
+}
+
+func TestRES417(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"preview":`+postsPreviewJSON+`,"extra":"ignored"}`)
+			return
+		}
+		t.Errorf("unexpected request %d", index)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	client := mustNewClient(t, server.URL())
+	attrs := gist.PostPreviewParams{Version: 2, Status: "planned"}
+	result, err := client.Posts.Preview(context.Background(), 7, attrs)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	assertMapJSON(t, result, postsPreviewJSON)
+	if result["review"] != "post-review-token-7" || result["status"] != "planned" || result["idea_status"] != "open" {
+		t.Fatalf("preview=%#v", result)
+	}
+	assertMapJSON(t, result["post"], postsDraft7JSON)
+	assertEqual(t, attrs, gist.PostPreviewParams{Version: 2, Status: "planned"})
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/7/preview", "Bearer tok", `{"version":2,"status":"planned"}`},
+	})
+	assertPostsNoTokenFormatting(t, client)
+}
+
+func TestRES418(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, r *http.Request) {
+		switch index {
+		case 0, 1, 2, 3, 4:
+			writeJSONBody(w, http.StatusUnprocessableEntity, postsInvalidJSON)
+		case 5:
+			writeJSONBody(w, http.StatusConflict, postsConflictJSON)
+		case 6:
+			writeJSONBody(w, http.StatusNotFound, postsMissingJSON)
+		case 7:
+			writeJSONBody(w, http.StatusForbidden, postsReadonlyJSON)
+		case 8:
+			writeJSONBody(w, http.StatusForbidden, postsForbiddenJSON)
+		case 9:
+			writeJSONBody(w, http.StatusTooManyRequests, `{"message":"Too many requests"}`)
+		case 10:
+			writeJSONBody(w, http.StatusOK, `{"preview":`+postsPreviewJSON+`}`)
+		case 11:
+			writeJSONBody(w, http.StatusServiceUnavailable, postsUnavailableJSON)
+		case 12:
+			select {
+			case <-time.After(500 * time.Millisecond):
+				writeJSONBody(w, http.StatusOK, `{"preview":`+postsPreviewJSON+`}`)
+			case <-r.Context().Done():
+			}
+		default:
+			t.Errorf("unexpected request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	readonly := newPostsClient(t, "sk-gist-read-only", server.URL())
+	oauth := newPostsClient(t, "oauth-no-publish", server.URL())
+	pause := &pauseRecorder{}
+	retrying := newPostsClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record), gist.WithReadTimeout(40*time.Millisecond))
+	ctx := context.Background()
+	attrs := gist.PostPreviewParams{Version: 2, Status: "planned"}
+
+	for _, invalidID := range []any{nil, "", " ", ".", ".."} {
+		message := "id is required"
+		if invalidID == "." || invalidID == ".." {
+			message = "id is invalid"
+		}
+		_, err := client.Posts.Preview(ctx, invalidID, attrs)
+		requireArgError(t, err, message)
+	}
+	if server.Count() != 0 {
+		t.Fatalf("invalid IDs dispatched %d requests", server.Count())
+	}
+
+	_, err := client.Posts.Preview(ctx, "p/1 +@.v1", attrs)
+	requirePostsUnprocessable(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	invalidParams := []gist.PostPreviewParams{
+		{Status: "planned"},
+		{Version: "2", Status: "planned"},
+		{Version: 2, Status: "planned", Extra: gist.Extra{"review": "post-review-token-7"}},
+		{Version: 2, Status: "blocked"},
+	}
+	for _, params := range invalidParams {
+		_, err := client.Posts.Preview(ctx, 7, params)
+		requirePostsUnprocessable(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+
+	_, err = retrying.Posts.Preview(ctx, 7, gist.PostPreviewParams{Version: 1, Status: "planned"})
+	requirePostsConflict(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want no retry on conflict", pause.durations())
+	}
+
+	_, err = client.Posts.Preview(ctx, 99, attrs)
+	requirePostsNotFound(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	permissionAttrs := gist.PostPreviewParams{Version: 5, Status: "planned"}
+	_, err = readonly.Posts.Preview(ctx, 7, permissionAttrs)
+	requirePostsPermission(t, err, "This API key is read only")
+	assertDiagnosticSafe(t, err, "sk-gist-read-only")
+
+	_, err = oauth.Posts.Preview(ctx, 7, permissionAttrs)
+	requirePostsPermission(t, err, "Feedback access denied")
+	assertDiagnosticSafe(t, err, "oauth-no-publish")
+
+	preview, err := retrying.Posts.Preview(ctx, 7, gist.PostPreviewParams{Version: 6, Status: "planned"})
+	if err != nil {
+		t.Fatalf("retrying Preview: %v", err)
+	}
+	assertMapJSON(t, preview, postsPreviewJSON)
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want 1 retry pause", pause.durations())
+	}
+
+	_, err = retrying.Posts.Preview(ctx, 7, gist.PostPreviewParams{Version: 7, Status: "planned"})
+	requirePostsServerError(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	_, err = retrying.Posts.Preview(ctx, 7, gist.PostPreviewParams{Version: 8, Status: "planned"})
+	requirePostsTimeoutConnection(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want only the 429 retry pause", pause.durations())
+	}
+	assertEqual(t, attrs, gist.PostPreviewParams{Version: 2, Status: "planned"})
+	assertPostsNoTokenFormatting(t, client, readonly, oauth, retrying)
+
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/p%2F1%20%2B%40%2Ev1/preview", "Bearer tok", `{"version":2,"status":"planned"}`},
+		{"/posts/7/preview", "Bearer tok", `{"status":"planned"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":"2","status":"planned"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":2,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":2,"status":"blocked"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":1,"status":"planned"}`},
+		{"/posts/99/preview", "Bearer tok", `{"version":2,"status":"planned"}`},
+		{"/posts/7/preview", "Bearer sk-gist-read-only", `{"version":5,"status":"planned"}`},
+		{"/posts/7/preview", "Bearer oauth-no-publish", `{"version":5,"status":"planned"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":6,"status":"planned"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":6,"status":"planned"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":7,"status":"planned"}`},
+		{"/posts/7/preview", "Bearer tok", `{"version":8,"status":"planned"}`},
+	})
+}
+
+func TestRES419(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"post":`+postsPublished7JSON+`,"extra":"ignored"}`)
+			return
+		}
+		t.Errorf("unexpected request %d", index)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	client := mustNewClient(t, server.URL())
+	attrs := gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"}
+	result, err := client.Posts.Publish(context.Background(), 7, attrs)
+	if err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	assertMapJSON(t, result, postsPublished7JSON)
+	if result["state"] != "published" || result["version"] != jsonNumber("3") || result["status"] != "planned" {
+		t.Fatalf("published=%#v", result)
+	}
+	draftSnapshot := `{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5}`
+	assertMapJSON(t, result["live"], draftSnapshot)
+	assertMapJSON(t, result["draft"], draftSnapshot)
+	assertEqual(t, attrs, gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"})
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/7/publish", "Bearer tok", `{"version":2,"status":"planned","review":"post-review-token-7"}`},
+	})
+	assertPostsNoTokenFormatting(t, client)
+}
+
+func TestRES420(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, r *http.Request) {
+		switch index {
+		case 0, 1, 2, 3, 4, 5:
+			writeJSONBody(w, http.StatusUnprocessableEntity, postsInvalidJSON)
+		case 6, 7, 8:
+			writeJSONBody(w, http.StatusConflict, postsConflictJSON)
+		case 9:
+			writeJSONBody(w, http.StatusNotFound, postsMissingJSON)
+		case 10:
+			writeJSONBody(w, http.StatusForbidden, postsReadonlyJSON)
+		case 11:
+			writeJSONBody(w, http.StatusForbidden, postsForbiddenJSON)
+		case 12:
+			writeJSONBody(w, http.StatusTooManyRequests, `{"message":"Too many requests"}`)
+		case 13:
+			writeJSONBody(w, http.StatusOK, `{"post":`+postsPublished7JSON+`}`)
+		case 14:
+			writeJSONBody(w, http.StatusServiceUnavailable, postsUnavailableJSON)
+		case 15:
+			select {
+			case <-time.After(500 * time.Millisecond):
+				writeJSONBody(w, http.StatusOK, `{"post":`+postsPublished7JSON+`}`)
+			case <-r.Context().Done():
+			}
+		default:
+			t.Errorf("unexpected request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	readonly := newPostsClient(t, "sk-gist-read-only", server.URL())
+	oauth := newPostsClient(t, "oauth-no-publish", server.URL())
+	pause := &pauseRecorder{}
+	retrying := newPostsClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record), gist.WithReadTimeout(40*time.Millisecond))
+	ctx := context.Background()
+	attrs := gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"}
+
+	for _, invalidID := range []any{nil, "", " ", ".", ".."} {
+		message := "id is required"
+		if invalidID == "." || invalidID == ".." {
+			message = "id is invalid"
+		}
+		_, err := client.Posts.Publish(ctx, invalidID, attrs)
+		requireArgError(t, err, message)
+	}
+	if server.Count() != 0 {
+		t.Fatalf("invalid IDs dispatched %d requests", server.Count())
+	}
+
+	_, err := client.Posts.Publish(ctx, "p/1 +@.v1", attrs)
+	requirePostsUnprocessable(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	invalidParams := []gist.PostPublishParams{
+		{Version: 2, Status: "planned"},
+		{Version: 2, Status: "planned", Review: "   "},
+		{Version: 2, Status: "planned", Review: "post-review-token-7", Extra: gist.Extra{"extra": true}},
+		{Version: "2", Status: "planned", Review: "post-review-token-7"},
+		{Version: 2, Status: "blocked", Review: "post-review-token-7"},
+	}
+	for _, params := range invalidParams {
+		_, err := client.Posts.Publish(ctx, 7, params)
+		requirePostsUnprocessable(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+
+	conflictParams := []gist.PostPublishParams{
+		{Version: 2, Status: "planned", Review: "stale-review"},
+		{Version: 1, Status: "planned", Review: "post-review-token-7"},
+		{Version: 2, Status: "in_progress", Review: "post-review-token-7"},
+	}
+	for _, params := range conflictParams {
+		_, err := retrying.Posts.Publish(ctx, 7, params)
+		requirePostsConflict(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want no retry on conflict", pause.durations())
+	}
+
+	_, err = client.Posts.Publish(ctx, 99, attrs)
+	requirePostsNotFound(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	permissionAttrs := gist.PostPublishParams{Version: 5, Status: "planned", Review: "post-review-token-7"}
+	_, err = readonly.Posts.Publish(ctx, 7, permissionAttrs)
+	requirePostsPermission(t, err, "This API key is read only")
+	assertDiagnosticSafe(t, err, "sk-gist-read-only")
+
+	_, err = oauth.Posts.Publish(ctx, 7, permissionAttrs)
+	requirePostsPermission(t, err, "Feedback access denied")
+	assertDiagnosticSafe(t, err, "oauth-no-publish")
+
+	published, err := retrying.Posts.Publish(ctx, 7, gist.PostPublishParams{Version: 6, Status: "planned", Review: "post-review-token-7"})
+	if err != nil {
+		t.Fatalf("retrying Publish: %v", err)
+	}
+	assertMapJSON(t, published, postsPublished7JSON)
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want 1 retry pause", pause.durations())
+	}
+
+	_, err = retrying.Posts.Publish(ctx, 7, gist.PostPublishParams{Version: 7, Status: "planned", Review: "post-review-token-7"})
+	requirePostsServerError(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	_, err = retrying.Posts.Publish(ctx, 7, gist.PostPublishParams{Version: 8, Status: "planned", Review: "post-review-token-7"})
+	requirePostsTimeoutConnection(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want only the 429 retry pause", pause.durations())
+	}
+	assertEqual(t, attrs, gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"})
+	assertPostsNoTokenFormatting(t, client, readonly, oauth, retrying)
+
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/p%2F1%20%2B%40%2Ev1/publish", "Bearer tok", `{"version":2,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":2,"status":"planned"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":2,"status":"planned","review":"   "}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":2,"status":"planned","review":"post-review-token-7","extra":true}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":"2","status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":2,"status":"blocked","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":2,"status":"planned","review":"stale-review"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":1,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":2,"status":"in_progress","review":"post-review-token-7"}`},
+		{"/posts/99/publish", "Bearer tok", `{"version":2,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer sk-gist-read-only", `{"version":5,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer oauth-no-publish", `{"version":5,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":6,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":6,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":7,"status":"planned","review":"post-review-token-7"}`},
+		{"/posts/7/publish", "Bearer tok", `{"version":8,"status":"planned","review":"post-review-token-7"}`},
+	})
+}
+
+func TestRES421(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"post":`+postsUnpublished8JSON+`,"extra":"ignored"}`)
+			return
+		}
+		t.Errorf("unexpected request %d", index)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	client := mustNewClient(t, server.URL())
+	attrs := gist.PostUnpublishParams{Version: 4}
+	result, err := client.Posts.Unpublish(context.Background(), 8, attrs)
+	if err != nil {
+		t.Fatalf("Unpublish: %v", err)
+	}
+	assertMapJSON(t, result, postsUnpublished8JSON)
+	if result["state"] != "unpublished" || result["version"] != jsonNumber("5") || result["status"] != "in_progress" {
+		t.Fatalf("unpublished=%#v", result)
+	}
+	payload := `{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null}`
+	assertMapJSON(t, result["draft"], payload)
+	assertMapJSON(t, result["live"], payload)
+	assertEqual(t, attrs, gist.PostUnpublishParams{Version: 4})
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/8/unpublish", "Bearer tok", `{"version":4}`},
+	})
+	assertPostsNoTokenFormatting(t, client)
+}
+
+func TestRES422(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, r *http.Request) {
+		switch index {
+		case 0, 1, 2, 3, 4:
+			writeJSONBody(w, http.StatusUnprocessableEntity, postsInvalidJSON)
+		case 5, 6:
+			writeJSONBody(w, http.StatusConflict, postsConflictJSON)
+		case 7:
+			writeJSONBody(w, http.StatusNotFound, postsMissingJSON)
+		case 8:
+			writeJSONBody(w, http.StatusForbidden, postsReadonlyJSON)
+		case 9:
+			writeJSONBody(w, http.StatusForbidden, postsForbiddenJSON)
+		case 10:
+			writeJSONBody(w, http.StatusTooManyRequests, `{"message":"Too many requests"}`)
+		case 11:
+			writeJSONBody(w, http.StatusOK, `{"post":`+postsUnpublished8JSON+`}`)
+		case 12:
+			writeJSONBody(w, http.StatusServiceUnavailable, postsUnavailableJSON)
+		case 13:
+			select {
+			case <-time.After(500 * time.Millisecond):
+				writeJSONBody(w, http.StatusOK, `{"post":`+postsUnpublished8JSON+`}`)
+			case <-r.Context().Done():
+			}
+		default:
+			t.Errorf("unexpected request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	readonly := newPostsClient(t, "sk-gist-read-only", server.URL())
+	oauth := newPostsClient(t, "oauth-no-publish", server.URL())
+	pause := &pauseRecorder{}
+	retrying := newPostsClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record), gist.WithReadTimeout(40*time.Millisecond))
+	ctx := context.Background()
+	attrs := gist.PostUnpublishParams{Version: 4}
+
+	for _, invalidID := range []any{nil, "", " ", ".", ".."} {
+		message := "id is required"
+		if invalidID == "." || invalidID == ".." {
+			message = "id is invalid"
+		}
+		_, err := client.Posts.Unpublish(ctx, invalidID, attrs)
+		requireArgError(t, err, message)
+	}
+	if server.Count() != 0 {
+		t.Fatalf("invalid IDs dispatched %d requests", server.Count())
+	}
+
+	_, err := client.Posts.Unpublish(ctx, "p/1 +@.v1", attrs)
+	requirePostsUnprocessable(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	invalidParams := []gist.PostUnpublishParams{
+		{},
+		{Version: "4"},
+		{Version: 4, Extra: gist.Extra{"status": "planned"}},
+		{Version: 4, Extra: gist.Extra{"review": "post-review-token-7"}},
+	}
+	for _, params := range invalidParams {
+		_, err := client.Posts.Unpublish(ctx, 8, params)
+		requirePostsUnprocessable(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+
+	_, err = retrying.Posts.Unpublish(ctx, 8, gist.PostUnpublishParams{Version: 3})
+	requirePostsConflict(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	_, err = retrying.Posts.Unpublish(ctx, 7, gist.PostUnpublishParams{Version: 2})
+	requirePostsConflict(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want no retry on conflict", pause.durations())
+	}
+
+	_, err = client.Posts.Unpublish(ctx, 99, attrs)
+	requirePostsNotFound(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	permissionAttrs := gist.PostUnpublishParams{Version: 5}
+	_, err = readonly.Posts.Unpublish(ctx, 8, permissionAttrs)
+	requirePostsPermission(t, err, "This API key is read only")
+	assertDiagnosticSafe(t, err, "sk-gist-read-only")
+
+	_, err = oauth.Posts.Unpublish(ctx, 8, permissionAttrs)
+	requirePostsPermission(t, err, "Feedback access denied")
+	assertDiagnosticSafe(t, err, "oauth-no-publish")
+
+	unpublished, err := retrying.Posts.Unpublish(ctx, 8, gist.PostUnpublishParams{Version: 6})
+	if err != nil {
+		t.Fatalf("retrying Unpublish: %v", err)
+	}
+	assertMapJSON(t, unpublished, postsUnpublished8JSON)
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want 1 retry pause", pause.durations())
+	}
+
+	_, err = retrying.Posts.Unpublish(ctx, 8, gist.PostUnpublishParams{Version: 7})
+	requirePostsServerError(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	_, err = retrying.Posts.Unpublish(ctx, 8, gist.PostUnpublishParams{Version: 8})
+	requirePostsTimeoutConnection(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want only the 429 retry pause", pause.durations())
+	}
+	assertEqual(t, attrs, gist.PostUnpublishParams{Version: 4})
+	assertPostsNoTokenFormatting(t, client, readonly, oauth, retrying)
+
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/p%2F1%20%2B%40%2Ev1/unpublish", "Bearer tok", `{"version":4}`},
+		{"/posts/8/unpublish", "Bearer tok", `{}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":"4"}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":4,"status":"planned"}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":4,"review":"post-review-token-7"}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":3}`},
+		{"/posts/7/unpublish", "Bearer tok", `{"version":2}`},
+		{"/posts/99/unpublish", "Bearer tok", `{"version":4}`},
+		{"/posts/8/unpublish", "Bearer sk-gist-read-only", `{"version":5}`},
+		{"/posts/8/unpublish", "Bearer oauth-no-publish", `{"version":5}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":6}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":6}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":7}`},
+		{"/posts/8/unpublish", "Bearer tok", `{"version":8}`},
+	})
+}
+
+func TestRES423(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"preview":`+postsStatusPreviewJSON+`,"extra":"ignored"}`)
+			return
+		}
+		t.Errorf("unexpected request %d", index)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	client := mustNewClient(t, server.URL())
+	attrs := gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false)}
+	result, err := client.Posts.StatusPreview(context.Background(), 8, attrs)
+	if err != nil {
+		t.Fatalf("StatusPreview: %v", err)
+	}
+	assertMapJSON(t, result, postsStatusPreviewJSON)
+	if result["topic_id"] != jsonNumber("57") || result["post"] != "in_progress" || result["next_post"] != "planned" ||
+		result["state"] != "published" || result["can_update_both"] != true || result["review"] != "status-review-token-8" {
+		t.Fatalf("status preview=%#v", result)
+	}
+	if attrs.Version != 4 || attrs.Status != "planned" || attrs.UpdateBoth == nil || *attrs.UpdateBoth || attrs.Review != "" || attrs.Extra != nil {
+		t.Fatalf("attrs changed: %#v", attrs)
+	}
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/8/status_preview", "Bearer tok", `{"version":4,"status":"planned","update_both":false}`},
+	})
+	request := server.Requests()[0]
+	body, ok := decodeBodyJSON(t, request.Body).(map[string]any)
+	if !ok {
+		t.Fatalf("body=%s is not an object", request.Body)
+	}
+	updateBoth, exists := body["update_both"]
+	if !exists || updateBoth != false || len(body) != 3 {
+		t.Fatalf("body=%s must preserve explicit update_both false and send only version, status, update_both", request.Body)
+	}
+	assertPostsNoTokenFormatting(t, client)
+}
+
+func TestRES424(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, r *http.Request) {
+		switch index {
+		case 0, 1, 2, 3, 4, 5:
+			writeJSONBody(w, http.StatusUnprocessableEntity, postsInvalidJSON)
+		case 6, 7, 8:
+			writeJSONBody(w, http.StatusConflict, postsConflictJSON)
+		case 9:
+			writeJSONBody(w, http.StatusNotFound, postsMissingJSON)
+		case 10:
+			writeJSONBody(w, http.StatusForbidden, postsReadonlyJSON)
+		case 11:
+			writeJSONBody(w, http.StatusForbidden, postsForbiddenJSON)
+		case 12:
+			writeJSONBody(w, http.StatusTooManyRequests, `{"message":"Too many requests"}`)
+		case 13:
+			writeJSONBody(w, http.StatusOK, `{"preview":`+postsStatusPreviewJSON+`}`)
+		case 14:
+			writeJSONBody(w, http.StatusServiceUnavailable, postsUnavailableJSON)
+		case 15:
+			select {
+			case <-time.After(500 * time.Millisecond):
+				writeJSONBody(w, http.StatusOK, `{"preview":`+postsStatusPreviewJSON+`}`)
+			case <-r.Context().Done():
+			}
+		default:
+			t.Errorf("unexpected request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	readonly := newPostsClient(t, "sk-gist-read-only", server.URL())
+	oauth := newPostsClient(t, "oauth-no-publish", server.URL())
+	pause := &pauseRecorder{}
+	retrying := newPostsClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record), gist.WithReadTimeout(40*time.Millisecond))
+	ctx := context.Background()
+	attrs := gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false)}
+
+	for _, invalidID := range []any{nil, "", " ", ".", ".."} {
+		message := "id is required"
+		if invalidID == "." || invalidID == ".." {
+			message = "id is invalid"
+		}
+		_, err := client.Posts.StatusPreview(ctx, invalidID, attrs)
+		requireArgError(t, err, message)
+	}
+	if server.Count() != 0 {
+		t.Fatalf("invalid IDs dispatched %d requests", server.Count())
+	}
+
+	_, err := client.Posts.StatusPreview(ctx, "p/1 +@.v1", attrs)
+	requirePostsUnprocessable(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	invalidParams := []gist.PostStatusParams{
+		{Status: "planned", UpdateBoth: contentBool(false)},
+		{Version: 0, Status: "planned", UpdateBoth: contentBool(false)},
+		{Version: 4, Status: "planned", Extra: gist.Extra{"update_both": "no"}},
+		{Version: 4, Status: "planned", UpdateBoth: contentBool(false), Extra: gist.Extra{"review": "status-review-token-8"}},
+		{Version: 4, Status: "blocked", UpdateBoth: contentBool(false)},
+	}
+	for _, params := range invalidParams {
+		_, err := client.Posts.StatusPreview(ctx, 8, params)
+		requirePostsUnprocessable(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+
+	conflictParams := []gist.PostStatusParams{
+		{Version: 3, Status: "planned", UpdateBoth: contentBool(false)},
+		{Version: 4, Status: "planned", UpdateBoth: contentBool(true)},
+	}
+	for _, params := range conflictParams {
+		_, err := retrying.Posts.StatusPreview(ctx, 8, params)
+		requirePostsConflict(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+	_, err = retrying.Posts.StatusPreview(ctx, 7, gist.PostStatusParams{Version: 2, Status: "planned", UpdateBoth: contentBool(false)})
+	requirePostsConflict(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want no retry on conflict", pause.durations())
+	}
+
+	_, err = client.Posts.StatusPreview(ctx, 99, attrs)
+	requirePostsNotFound(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	permissionAttrs := gist.PostStatusParams{Version: 5, Status: "planned", UpdateBoth: contentBool(false)}
+	_, err = readonly.Posts.StatusPreview(ctx, 8, permissionAttrs)
+	requirePostsPermission(t, err, "This API key is read only")
+	assertDiagnosticSafe(t, err, "sk-gist-read-only")
+
+	_, err = oauth.Posts.StatusPreview(ctx, 8, permissionAttrs)
+	requirePostsPermission(t, err, "Feedback access denied")
+	assertDiagnosticSafe(t, err, "oauth-no-publish")
+
+	preview, err := retrying.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{Version: 6, Status: "planned", UpdateBoth: contentBool(false)})
+	if err != nil {
+		t.Fatalf("retrying StatusPreview: %v", err)
+	}
+	assertMapJSON(t, preview, postsStatusPreviewJSON)
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want 1 retry pause", pause.durations())
+	}
+
+	_, err = retrying.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{Version: 7, Status: "planned", UpdateBoth: contentBool(false)})
+	requirePostsServerError(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	_, err = retrying.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{Version: 8, Status: "planned", UpdateBoth: contentBool(false)})
+	requirePostsTimeoutConnection(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want only the 429 retry pause", pause.durations())
+	}
+	if attrs.Version != 4 || attrs.Status != "planned" || attrs.UpdateBoth == nil || *attrs.UpdateBoth || attrs.Review != "" || attrs.Extra != nil {
+		t.Fatalf("attrs changed: %#v", attrs)
+	}
+	assertPostsNoTokenFormatting(t, client, readonly, oauth, retrying)
+
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/p%2F1%20%2B%40%2Ev1/status_preview", "Bearer tok", `{"version":4,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":0,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":4,"status":"planned","update_both":"no"}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":4,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":4,"status":"blocked","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":3,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":4,"status":"planned","update_both":true}`},
+		{"/posts/7/status_preview", "Bearer tok", `{"version":2,"status":"planned","update_both":false}`},
+		{"/posts/99/status_preview", "Bearer tok", `{"version":4,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer sk-gist-read-only", `{"version":5,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer oauth-no-publish", `{"version":5,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":6,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":6,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":7,"status":"planned","update_both":false}`},
+		{"/posts/8/status_preview", "Bearer tok", `{"version":8,"status":"planned","update_both":false}`},
+	})
+}
+
+func TestRES425(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"post":`+postsChanged8JSON+`,"extra":"ignored"}`)
+			return
+		}
+		t.Errorf("unexpected request %d", index)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	client := mustNewClient(t, server.URL())
+	attrs := gist.PostStatusParams{
+		Version:    4,
+		Status:     "planned",
+		UpdateBoth: contentBool(false),
+		Review:     "status-review-token-8",
+	}
+	result, err := client.Posts.ChangeStatus(context.Background(), 8, attrs)
+	if err != nil {
+		t.Fatalf("ChangeStatus: %v", err)
+	}
+	assertMapJSON(t, result, postsChanged8JSON)
+	if result["state"] != "published" || result["version"] != jsonNumber("5") || result["status"] != "planned" {
+		t.Fatalf("changed=%#v", result)
+	}
+	payload := `{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null}`
+	assertMapJSON(t, result["draft"], payload)
+	assertMapJSON(t, result["live"], payload)
+	if attrs.Version != 4 || attrs.Status != "planned" || attrs.UpdateBoth == nil || *attrs.UpdateBoth || attrs.Review != "status-review-token-8" || attrs.Extra != nil {
+		t.Fatalf("attrs changed: %#v", attrs)
+	}
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/8/change_status", "Bearer tok", `{"version":4,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+	})
+	request := server.Requests()[0]
+	body, ok := decodeBodyJSON(t, request.Body).(map[string]any)
+	if !ok {
+		t.Fatalf("body=%s is not an object", request.Body)
+	}
+	updateBoth, exists := body["update_both"]
+	if !exists || updateBoth != false || len(body) != 4 {
+		t.Fatalf("body=%s must preserve explicit update_both false with version, status and caller review", request.Body)
+	}
+	assertPostsNoTokenFormatting(t, client)
+}
+
+func TestRES426(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, r *http.Request) {
+		switch index {
+		case 0, 1, 2, 3, 4, 5:
+			writeJSONBody(w, http.StatusUnprocessableEntity, postsInvalidJSON)
+		case 6, 7, 8, 9:
+			writeJSONBody(w, http.StatusConflict, postsConflictJSON)
+		case 10:
+			writeJSONBody(w, http.StatusNotFound, postsMissingJSON)
+		case 11:
+			writeJSONBody(w, http.StatusForbidden, postsReadonlyJSON)
+		case 12:
+			writeJSONBody(w, http.StatusForbidden, postsForbiddenJSON)
+		case 13:
+			writeJSONBody(w, http.StatusTooManyRequests, `{"message":"Too many requests"}`)
+		case 14:
+			writeJSONBody(w, http.StatusOK, `{"post":`+postsChanged8JSON+`}`)
+		case 15:
+			writeJSONBody(w, http.StatusServiceUnavailable, postsUnavailableJSON)
+		case 16:
+			select {
+			case <-time.After(500 * time.Millisecond):
+				writeJSONBody(w, http.StatusOK, `{"post":`+postsChanged8JSON+`}`)
+			case <-r.Context().Done():
+			}
+		default:
+			t.Errorf("unexpected request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	readonly := newPostsClient(t, "sk-gist-read-only", server.URL())
+	oauth := newPostsClient(t, "oauth-no-publish", server.URL())
+	pause := &pauseRecorder{}
+	retrying := newPostsClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record), gist.WithReadTimeout(40*time.Millisecond))
+	ctx := context.Background()
+	attrs := gist.PostStatusParams{
+		Version:    4,
+		Status:     "planned",
+		UpdateBoth: contentBool(false),
+		Review:     "status-review-token-8",
+	}
+
+	for _, invalidID := range []any{nil, "", " ", ".", ".."} {
+		message := "id is required"
+		if invalidID == "." || invalidID == ".." {
+			message = "id is invalid"
+		}
+		_, err := client.Posts.ChangeStatus(ctx, invalidID, attrs)
+		requireArgError(t, err, message)
+	}
+	if server.Count() != 0 {
+		t.Fatalf("invalid IDs dispatched %d requests", server.Count())
+	}
+
+	_, err := client.Posts.ChangeStatus(ctx, "p/1 +@.v1", attrs)
+	requirePostsUnprocessable(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	invalidParams := []gist.PostStatusParams{
+		{Status: "planned"},
+		{Version: 4, Status: "planned", Review: "   "},
+		{Version: "4", Status: "planned", Review: "status-review-token-8"},
+		{Version: 4, Status: "planned", Review: "status-review-token-8", Extra: gist.Extra{"extra": true}},
+		{Version: 4, Status: "blocked", Review: "status-review-token-8"},
+	}
+	for _, params := range invalidParams {
+		_, err := client.Posts.ChangeStatus(ctx, 8, params)
+		requirePostsUnprocessable(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+
+	conflictParams := []gist.PostStatusParams{
+		{Version: 4, Status: "planned", UpdateBoth: contentBool(false), Review: "stale-status-review"},
+		{Version: 3, Status: "planned", UpdateBoth: contentBool(false), Review: "status-review-token-8"},
+		{Version: 4, Status: "in_progress", UpdateBoth: contentBool(false), Review: "status-review-token-8"},
+	}
+	for _, params := range conflictParams {
+		_, err := retrying.Posts.ChangeStatus(ctx, 8, params)
+		requirePostsConflict(t, err)
+		assertDiagnosticSafe(t, err, "tok")
+	}
+	_, err = retrying.Posts.ChangeStatus(ctx, 7, gist.PostStatusParams{
+		Version:    2,
+		Status:     "planned",
+		UpdateBoth: contentBool(false),
+		Review:     "status-review-token-7",
+	})
+	requirePostsConflict(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want no retry on conflict", pause.durations())
+	}
+
+	_, err = client.Posts.ChangeStatus(ctx, 99, attrs)
+	requirePostsNotFound(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	permissionAttrs := gist.PostStatusParams{
+		Version:    5,
+		Status:     "planned",
+		UpdateBoth: contentBool(false),
+		Review:     "status-review-token-8",
+	}
+	_, err = readonly.Posts.ChangeStatus(ctx, 8, permissionAttrs)
+	requirePostsPermission(t, err, "This API key is read only")
+	assertDiagnosticSafe(t, err, "sk-gist-read-only")
+
+	_, err = oauth.Posts.ChangeStatus(ctx, 8, permissionAttrs)
+	requirePostsPermission(t, err, "Feedback access denied")
+	assertDiagnosticSafe(t, err, "oauth-no-publish")
+
+	changed, err := retrying.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{
+		Version:    6,
+		Status:     "planned",
+		UpdateBoth: contentBool(false),
+		Review:     "status-review-token-8",
+	})
+	if err != nil {
+		t.Fatalf("retrying ChangeStatus: %v", err)
+	}
+	assertMapJSON(t, changed, postsChanged8JSON)
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want 1 retry pause", pause.durations())
+	}
+
+	_, err = retrying.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{
+		Version:    7,
+		Status:     "planned",
+		UpdateBoth: contentBool(false),
+		Review:     "status-review-token-8",
+	})
+	requirePostsServerError(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+
+	_, err = retrying.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{
+		Version:    8,
+		Status:     "planned",
+		UpdateBoth: contentBool(false),
+		Review:     "status-review-token-8",
+	})
+	requirePostsTimeoutConnection(t, err)
+	assertDiagnosticSafe(t, err, "tok")
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want only the 429 retry pause", pause.durations())
+	}
+	if attrs.Version != 4 || attrs.Status != "planned" || attrs.UpdateBoth == nil || *attrs.UpdateBoth || attrs.Review != "status-review-token-8" || attrs.Extra != nil {
+		t.Fatalf("attrs changed: %#v", attrs)
+	}
+	assertPostsNoTokenFormatting(t, client, readonly, oauth, retrying)
+
+	changeBody := `{"version":4,"status":"planned","update_both":false,"review":"status-review-token-8"}`
+	assertPostsRequests(t, server, []postsWantRequest{
+		{"/posts/p%2F1%20%2B%40%2Ev1/change_status", "Bearer tok", changeBody},
+		{"/posts/8/change_status", "Bearer tok", `{"status":"planned"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":4,"status":"planned","review":"   "}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":"4","status":"planned","review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":4,"status":"planned","review":"status-review-token-8","extra":true}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":4,"status":"blocked","review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":4,"status":"planned","update_both":false,"review":"stale-status-review"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":3,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":4,"status":"in_progress","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/7/change_status", "Bearer tok", `{"version":2,"status":"planned","update_both":false,"review":"status-review-token-7"}`},
+		{"/posts/99/change_status", "Bearer tok", changeBody},
+		{"/posts/8/change_status", "Bearer sk-gist-read-only", `{"version":5,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer oauth-no-publish", `{"version":5,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":6,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":6,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":7,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+		{"/posts/8/change_status", "Bearer tok", `{"version":8,"status":"planned","update_both":false,"review":"status-review-token-8"}`},
+	})
+}
+
 func TestPostsResourceIdentityAndCredentialSafety(t *testing.T) {
 	client, err := gist.NewClient("secret-token")
 	if err != nil {
@@ -960,6 +1951,21 @@ func TestPostsPagingSafetyLoopProtectionAndCancellation(t *testing.T) {
 		if _, err := client.Posts.Update(canceled, 7, gist.PostParams{Title: "Lost"}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("Update err=%T %v, want context.Canceled", err, err)
 		}
+		if _, err := client.Posts.Preview(canceled, 7, gist.PostPreviewParams{Version: 2, Status: "planned"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Preview err=%T %v, want context.Canceled", err, err)
+		}
+		if _, err := client.Posts.Publish(canceled, 7, gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Publish err=%T %v, want context.Canceled", err, err)
+		}
+		if _, err := client.Posts.Unpublish(canceled, 8, gist.PostUnpublishParams{Version: 4}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Unpublish err=%T %v, want context.Canceled", err, err)
+		}
+		if _, err := client.Posts.StatusPreview(canceled, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false)}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("StatusPreview err=%T %v, want context.Canceled", err, err)
+		}
+		if _, err := client.Posts.ChangeStatus(canceled, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false), Review: "status-review-token-8"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("ChangeStatus err=%T %v, want context.Canceled", err, err)
+		}
 		if server.Count() != 1 {
 			t.Fatalf("requests=%d, want initial list only", server.Count())
 		}
@@ -977,6 +1983,21 @@ func TestPostsPagingSafetyLoopProtectionAndCancellation(t *testing.T) {
 		}{
 			{"create", func() (map[string]any, error) { return client.Posts.Create(ctx, gist.PostParams{IdeaID: 42}) }},
 			{"update", func() (map[string]any, error) { return client.Posts.Update(ctx, 7, gist.PostParams{Title: "x"}) }},
+			{"preview", func() (map[string]any, error) {
+				return client.Posts.Preview(ctx, 7, gist.PostPreviewParams{Version: 2, Status: "planned"})
+			}},
+			{"publish", func() (map[string]any, error) {
+				return client.Posts.Publish(ctx, 7, gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"})
+			}},
+			{"unpublish", func() (map[string]any, error) {
+				return client.Posts.Unpublish(ctx, 8, gist.PostUnpublishParams{Version: 4})
+			}},
+			{"status_preview", func() (map[string]any, error) {
+				return client.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false)})
+			}},
+			{"change_status", func() (map[string]any, error) {
+				return client.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false), Review: "status-review-token-8"})
+			}},
 			{"find", func() (map[string]any, error) { return client.Posts.Find(ctx, 7) }},
 		}
 		for _, call := range calls {
@@ -991,8 +2012,8 @@ func TestPostsPagingSafetyLoopProtectionAndCancellation(t *testing.T) {
 		if !ok || unprocessable.Status != http.StatusOK || unprocessable.Message != "Something went wrong. Please try again later." {
 			t.Fatalf("List err=%#v, want UnprocessableEntityError status 200", err)
 		}
-		if server.Count() != 4 {
-			t.Fatalf("requests=%d, want 4", server.Count())
+		if server.Count() != 9 {
+			t.Fatalf("requests=%d, want 9", server.Count())
 		}
 	})
 }
@@ -1013,6 +2034,21 @@ func TestPostsWriteSafetyRetries(t *testing.T) {
 			{"create", func() (map[string]any, error) { return client.Posts.Create(ctx, gist.PostParams{IdeaID: 42}) }},
 			{"update", func() (map[string]any, error) {
 				return client.Posts.Update(ctx, 7, gist.PostParams{Title: "Lost", Extra: gist.Extra{"board_id": nil, "assignee_id": nil}})
+			}},
+			{"preview", func() (map[string]any, error) {
+				return client.Posts.Preview(ctx, 7, gist.PostPreviewParams{Version: 2, Status: "planned"})
+			}},
+			{"publish", func() (map[string]any, error) {
+				return client.Posts.Publish(ctx, 7, gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"})
+			}},
+			{"unpublish", func() (map[string]any, error) {
+				return client.Posts.Unpublish(ctx, 8, gist.PostUnpublishParams{Version: 4})
+			}},
+			{"status_preview", func() (map[string]any, error) {
+				return client.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false)})
+			}},
+			{"change_status", func() (map[string]any, error) {
+				return client.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false), Review: "status-review-token-8"})
 			}},
 		}
 		for index, call := range calls {
@@ -1043,6 +2079,21 @@ func TestPostsWriteSafetyRetries(t *testing.T) {
 		}{
 			{"create", func() (map[string]any, error) { return client.Posts.Create(ctx, gist.PostParams{IdeaID: 42}) }},
 			{"update", func() (map[string]any, error) { return client.Posts.Update(ctx, 7, gist.PostParams{Title: "Retry"}) }},
+			{"preview", func() (map[string]any, error) {
+				return client.Posts.Preview(ctx, 7, gist.PostPreviewParams{Version: 2, Status: "planned"})
+			}},
+			{"publish", func() (map[string]any, error) {
+				return client.Posts.Publish(ctx, 7, gist.PostPublishParams{Version: 2, Status: "planned", Review: "post-review-token-7"})
+			}},
+			{"unpublish", func() (map[string]any, error) {
+				return client.Posts.Unpublish(ctx, 8, gist.PostUnpublishParams{Version: 4})
+			}},
+			{"status_preview", func() (map[string]any, error) {
+				return client.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false)})
+			}},
+			{"change_status", func() (map[string]any, error) {
+				return client.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{Version: 4, Status: "planned", UpdateBoth: contentBool(false), Review: "status-review-token-8"})
+			}},
 		}
 		for index, call := range calls {
 			_, err := call.call()

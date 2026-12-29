@@ -1521,6 +1521,253 @@ func ExamplePosts_Update() {
 	// Output: 3 <nil> <nil>
 }
 
+func ExamplePosts_Preview() {
+	const draft = `{"id":7,"idea_id":42,"state":"draft","version":2,"status":"planned","draft":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"live":null,"votes":12}`
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/posts/7/preview" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body) != 2 || body["version"] != json.Number("2") || body["status"] != "planned" {
+			http.Error(w, "unexpected preview body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"preview":{"post":`+draft+`,"status":"planned","idea_status":"open","audience":{"news_center_id":null,"ideas_on":true,"roadmap_on":true,"show_considering":false,"site_live":false},"names":[],"image_alts":[],"links":[],"images":0,"review":"post-review-token-7"}}`)
+	})
+	defer closeServer()
+
+	// Preview reads only; it never writes. Inspect the snapshot and keep the
+	// returned review for an explicitly approved Publish call.
+	preview, err := client.Posts.Preview(context.Background(), 7, gist.PostPreviewParams{
+		Version: 2,
+		Status:  "planned",
+	})
+	if err != nil {
+		panic(err)
+	}
+	post, _ := preview["post"].(map[string]any)
+	draftSnapshot, _ := post["draft"].(map[string]any)
+	fmt.Println(preview["review"], preview["status"], preview["idea_status"], draftSnapshot["title"])
+	// Output: post-review-token-7 planned open Export filtered report
+}
+
+func ExamplePosts_Publish() {
+	const draft = `{"id":7,"idea_id":42,"state":"draft","version":2,"status":"planned","draft":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"live":null,"votes":12}`
+	const published = `{"id":7,"idea_id":42,"state":"published","version":3,"status":"planned","draft":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"live":{"title":"Export filtered report","body_html":"<p>Download the selected rows.</p>","board_id":3,"assignee_id":5},"votes":12}`
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/posts/7/preview":
+			if len(body) != 2 || body["version"] != json.Number("2") || body["status"] != "planned" {
+				http.Error(w, "unexpected preview body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"preview":{"post":`+draft+`,"status":"planned","idea_status":"open","audience":{"news_center_id":null,"ideas_on":true,"roadmap_on":true,"show_considering":false,"site_live":false},"names":[],"image_alts":[],"links":[],"images":0,"review":"post-review-token-7"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/posts/7/publish":
+			if len(body) != 3 || body["version"] != json.Number("2") || body["status"] != "planned" || body["review"] != "post-review-token-7" {
+				http.Error(w, "unexpected publish body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"post":`+published+`}`)
+		default:
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+		}
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	preview, err := client.Posts.Preview(ctx, 7, gist.PostPreviewParams{
+		Version: 2,
+		Status:  "planned",
+	})
+	if err != nil {
+		panic(err)
+	}
+	review, ok := preview["review"].(string)
+	post, _ := preview["post"].(map[string]any)
+	if !ok || review == "" || post == nil {
+		panic("preview did not return a review and snapshot")
+	}
+	draftSnapshot, _ := post["draft"].(map[string]any)
+	fmt.Printf("Publish %q as %v? [y/N] ", draftSnapshot["title"], preview["status"])
+	input := strings.NewReader("y\n") // Simulated caller input for this example. Use os.Stdin in a CLI.
+	var answer string
+	if _, err := fmt.Fscanln(input, &answer); err == nil && answer == "y" {
+		published, err := client.Posts.Publish(ctx, 7, gist.PostPublishParams{
+			Version: 2,
+			Status:  "planned",
+			Review:  review,
+		})
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(published["state"], published["version"])
+	}
+	// Output: Publish "Export filtered report" as planned? [y/N] published 3
+}
+
+func ExamplePosts_Unpublish() {
+	const current = `{"id":9,"idea_id":57,"state":"published","version":4,"status":"in_progress","draft":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"live":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"votes":8}`
+	const unpublished = `{"id":9,"idea_id":57,"state":"unpublished","version":5,"status":"in_progress","draft":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"live":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"votes":8}`
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/posts/9":
+			exampleJSON(w, http.StatusOK, `{"post":`+current+`}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/posts/9/unpublish":
+			var body map[string]any
+			decoder := json.NewDecoder(r.Body)
+			decoder.UseNumber()
+			if err := decoder.Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if len(body) != 1 || body["version"] != json.Number("4") {
+				http.Error(w, "unexpected unpublish body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"post":`+unpublished+`}`)
+		default:
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+		}
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	// Unpublish is independent: read the current post, inspect its version,
+	// then ask for separate explicit approval before sending version only.
+	inspected, err := client.Posts.Find(ctx, 9)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("Unpublish post 9 (currently %v at version %v)? [y/N] ", inspected["state"], inspected["version"])
+	input := strings.NewReader("y\n") // Simulated caller input for this example. Use os.Stdin in a CLI.
+	var answer string
+	if _, err := fmt.Fscanln(input, &answer); err == nil && answer == "y" {
+		unpublished, err := client.Posts.Unpublish(ctx, 9, gist.PostUnpublishParams{Version: 4})
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(unpublished["state"], unpublished["version"])
+	}
+	// Output: Unpublish post 9 (currently published at version 4)? [y/N] unpublished 5
+}
+
+func ExamplePosts_StatusPreview() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/posts/8/status_preview" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		updateBoth, hasUpdateBoth := body["update_both"]
+		if len(body) != 3 || body["version"] != json.Number("4") || body["status"] != "planned" ||
+			!hasUpdateBoth || updateBoth != false {
+			http.Error(w, "expected explicit false update_both", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"preview":{"topic_id":57,"idea":"planned","next_idea":"planned","post":"in_progress","next_post":"planned","state":"published","live_title":"Scheduled exports","can_update_both":true,"notification":"followers","review":"status-review-token-8","stops_release":false,"shared_release":false}}`)
+	})
+	defer closeServer()
+
+	// Preview reads only; explicit false update_both is sent and preserved.
+	updateBoth := false
+	preview, err := client.Posts.StatusPreview(context.Background(), 8, gist.PostStatusParams{
+		Version:    4,
+		Status:     "planned",
+		UpdateBoth: &updateBoth,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(preview["topic_id"], preview["post"], preview["next_post"], preview["review"])
+	// Output: 57 in_progress planned status-review-token-8
+}
+
+func ExamplePosts_ChangeStatus() {
+	const previewJSON = `{"topic_id":57,"idea":"planned","next_idea":"planned","post":"in_progress","next_post":"planned","state":"published","live_title":"Scheduled exports","can_update_both":true,"notification":"followers","review":"status-review-token-8","stops_release":false,"shared_release":false}`
+	const changed = `{"id":8,"idea_id":57,"state":"published","version":5,"status":"planned","draft":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"live":{"title":"Scheduled exports","body_html":"<p>Run exports on a schedule.</p>","board_id":3,"assignee_id":null},"votes":8}`
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		updateBoth, hasUpdateBoth := body["update_both"]
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/posts/8/status_preview":
+			if len(body) != 3 || body["version"] != json.Number("4") || body["status"] != "planned" ||
+				!hasUpdateBoth || updateBoth != false {
+				http.Error(w, "unexpected status preview body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"preview":`+previewJSON+`}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/posts/8/change_status":
+			if len(body) != 4 || body["version"] != json.Number("4") || body["status"] != "planned" ||
+				!hasUpdateBoth || updateBoth != false || body["review"] != "status-review-token-8" {
+				http.Error(w, "unexpected change status body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"post":`+changed+`}`)
+		default:
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+		}
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	updateBoth := false
+	preview, err := client.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{
+		Version:    4,
+		Status:     "planned",
+		UpdateBoth: &updateBoth,
+	})
+	if err != nil {
+		panic(err)
+	}
+	review, ok := preview["review"].(string)
+	if !ok || review == "" {
+		panic("preview did not return a review")
+	}
+	fmt.Printf("Change post 8 from %v to %v (idea %v to %v)? [y/N] ",
+		preview["post"], preview["next_post"], preview["idea"], preview["next_idea"])
+	input := strings.NewReader("y\n") // Simulated caller input for this example. Use os.Stdin in a CLI.
+	var answer string
+	if _, err := fmt.Fscanln(input, &answer); err == nil && answer == "y" {
+		changed, err := client.Posts.ChangeStatus(ctx, 8, gist.PostStatusParams{
+			Version:    4,
+			Status:     "planned",
+			UpdateBoth: &updateBoth,
+			Review:     review,
+		})
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(changed["status"], changed["version"], changed["state"])
+	}
+	// Output: Change post 8 from in_progress to planned (idea planned to planned)? [y/N] planned 5 published
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

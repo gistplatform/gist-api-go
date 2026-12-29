@@ -1137,7 +1137,7 @@ preview := must(client.Posts.Preview(ctx, 7, gist.PostPreviewParams{
 previewPost, _ := preview["post"].(map[string]any)
 previewDraft, _ := previewPost["draft"].(map[string]any)
 review, reviewOK := preview["review"].(string)
-fmt.Println(previewDraft["title"], previewPost["version"], preview["status"], preview["idea_status"], preview["review"])
+fmt.Println(previewDraft["title"], previewPost["version"], preview["status"], preview["idea_status"], preview["names"], preview["links"], preview["audience"])
 if reviewOK && review != "" {
 	// Require a separate explicit approval; never infer it from the preview.
 	fmt.Print("Publish the approved preview? [y/N] ")
@@ -1159,7 +1159,7 @@ fmt.Println(publishedPost["id"], publishedPost["state"], publishedPost["version"
 fmt.Print("Unpublish post 9 at its inspected version? [y/N] ")
 var unpublishAnswer string
 if _, err := fmt.Scanln(&unpublishAnswer); err == nil && unpublishAnswer == "y" {
-	unpublished := must(client.Posts.Unpublish(ctx, 9, gist.PostUnpublishParams{Version: 4}))
+	unpublished := must(client.Posts.Unpublish(ctx, 9, gist.PostUnpublishParams{Version: publishedPost["version"]}))
 	fmt.Println(unpublished["state"], unpublished["version"])
 }
 
@@ -1172,7 +1172,7 @@ statusPreview := must(client.Posts.StatusPreview(ctx, 8, gist.PostStatusParams{
 	UpdateBoth: &updateBoth,
 }))
 statusReview, statusReviewOK := statusPreview["review"].(string)
-fmt.Println(statusPreview["post"], statusPreview["next_post"], statusPreview["can_update_both"], statusPreview["review"])
+fmt.Println(statusPreview["post"], statusPreview["next_post"], statusPreview["can_update_both"], statusPreview["notification"], statusPreview["stops_release"])
 if statusReviewOK && statusReview != "" {
 	fmt.Print("Apply the approved status change? [y/N] ")
 	var statusAnswer string

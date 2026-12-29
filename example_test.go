@@ -1554,8 +1554,8 @@ func ExamplePosts_Preview() {
 	}
 	post, _ := preview["post"].(map[string]any)
 	draftSnapshot, _ := post["draft"].(map[string]any)
-	fmt.Println(preview["review"], preview["status"], preview["idea_status"], draftSnapshot["title"])
-	// Output: post-review-token-7 planned open Export filtered report
+	fmt.Println(preview["status"], preview["idea_status"], draftSnapshot["title"])
+	// Output: planned open Export filtered report
 }
 
 func ExamplePosts_Publish() {
@@ -1656,7 +1656,7 @@ func ExamplePosts_Unpublish() {
 	input := strings.NewReader("y\n") // Simulated caller input for this example. Use os.Stdin in a CLI.
 	var answer string
 	if _, err := fmt.Fscanln(input, &answer); err == nil && answer == "y" {
-		unpublished, err := client.Posts.Unpublish(ctx, 9, gist.PostUnpublishParams{Version: 4})
+		unpublished, err := client.Posts.Unpublish(ctx, 9, gist.PostUnpublishParams{Version: inspected["version"]})
 		if err != nil {
 			panic(err)
 		}
@@ -1698,8 +1698,8 @@ func ExamplePosts_StatusPreview() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(preview["topic_id"], preview["post"], preview["next_post"], preview["review"])
-	// Output: 57 in_progress planned status-review-token-8
+	fmt.Println(preview["topic_id"], preview["post"], preview["next_post"])
+	// Output: 57 in_progress planned
 }
 
 func ExamplePosts_ChangeStatus() {

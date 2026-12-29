@@ -194,8 +194,10 @@ func (i *Insights) Extract(ctx context.Context, params InsightExtractionParams) 
 // request_id percent-encoded once as a path segment and returns the unwrapped
 // extraction envelope in any state. The request_id is validated locally as
 // nonblank and not dot or dot-dot before I/O. The same full workspace key that
-// submitted the transcript can retrieve it; the SDK never polls, resubmits or
-// calls Extract implicitly.
+// submitted the transcript can retrieve it for one hour after storage or the
+// last state replacement; after expiry lookup returns NotFoundError and a
+// later Extract with the same request_id can queue new work. The SDK never
+// polls, resubmits or calls Extract implicitly.
 func (i *Insights) Extraction(ctx context.Context, requestID any) (map[string]any, error) {
 	path, err := requirePath("/insights/extractions", pathID{name: "request_id", value: requestID})
 	if err != nil {

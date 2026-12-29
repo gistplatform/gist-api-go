@@ -18,11 +18,13 @@ type PostListParams struct {
 
 // PostParams are the flat attributes for Posts.Create and Posts.Update. Extra
 // is merged first, typed fields override it, and values pass through literally.
-// Create sends only IdeaID (the server rejects extra keys). Update sends the
-// complete draft with Title, BodyHTML, BoardID, AssigneeID and Version; use
-// Extra for explicit JSON null, such as {"board_id": nil, "assignee_id": nil}
-// to clear the board or assignee while preserving both keys. The SDK performs
-// no business validation, never turns a duplicate conflict into an update and
+// Non-pointer empty strings are omitted, so pass Extra{"body_html": ""} to
+// send an explicit empty body_html in the complete draft on Update. Create
+// sends only IdeaID (the server rejects extra keys). Update sends the complete
+// draft with Title, BodyHTML, BoardID, AssigneeID and Version; use Extra for
+// explicit JSON null, such as {"board_id": nil, "assignee_id": nil} to clear
+// the board or assignee while preserving both keys. The SDK performs no
+// business validation, never turns a duplicate conflict into an update and
 // never publishes, previews or polls.
 type PostParams struct {
 	IdeaID     any
@@ -180,7 +182,9 @@ func (p *Posts) Create(ctx context.Context, params PostParams) (map[string]any, 
 }
 
 // Update calls PATCH /posts/:id with the complete flat draft and returns the
-// unwrapped updated post envelope. Explicit nulls supplied in Extra for
+// unwrapped updated post envelope. Because BodyHTML is a non-pointer string,
+// an empty value is omitted; supply Extra{"body_html": ""} to send an explicit
+// empty body_html in the full draft. Explicit nulls supplied in Extra for
 // board_id and assignee_id are preserved in the JSON body. A stale or
 // mismatched version returns plain *APIError with status 409; writes are never
 // retried after uncertain delivery, read timeout, reset or 5xx.

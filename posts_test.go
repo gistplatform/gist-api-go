@@ -337,8 +337,8 @@ func TestRES412(t *testing.T) {
 		t.Fatalf("invalid IDs dispatched %d requests", server.Count())
 	}
 
-	if client.Posts == nil || client.Posts != client.Posts {
-		t.Fatal("client.Posts must be a non-nil stable instance")
+	if client.Posts == nil {
+		t.Fatal("client.Posts is nil")
 	}
 	liveResult, err := client.Posts.Find(ctx, 8)
 	if err != nil {
@@ -886,6 +886,47 @@ func TestRES416(t *testing.T) {
 			contentAssertJSONBody(t, request, expected.body)
 		}
 	}
+}
+
+func TestPostsUpdateSendsEmptyBodyHTMLViaExtra(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"post":`+postsUpdated7JSON+`}`)
+			return
+		}
+		t.Errorf("unexpected request %d", index)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	client := mustNewClient(t, server.URL())
+	extra := gist.Extra{"body_html": ""}
+	attrs := gist.PostParams{
+		Title:      "Export filtered reports",
+		BoardID:    3,
+		AssigneeID: 5,
+		Version:    2,
+		Extra:      extra,
+	}
+	got, err := client.Posts.Update(context.Background(), 7, attrs)
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertMapJSON(t, got, postsUpdated7JSON)
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPatch || request.RequestURI != "/posts/7" {
+		t.Fatalf("request=%#v, want PATCH /posts/7", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"title":"Export filtered reports","body_html":"","board_id":3,"assignee_id":5,"version":2}`)
+	assertEqual(t, extra, gist.Extra{"body_html": ""})
+	assertEqual(t, attrs, gist.PostParams{
+		Title:      "Export filtered reports",
+		BoardID:    3,
+		AssigneeID: 5,
+		Version:    2,
+		Extra:      gist.Extra{"body_html": ""},
+	})
 }
 
 type postsWantRequest struct {
@@ -1868,9 +1909,6 @@ func TestPostsResourceIdentityAndCredentialSafety(t *testing.T) {
 	}
 	if client.Posts == nil {
 		t.Fatal("client.Posts is nil")
-	}
-	if client.Posts != client.Posts {
-		t.Fatal("client.Posts must be a stable instance")
 	}
 	other, err := gist.NewClient("secret-token")
 	if err != nil {

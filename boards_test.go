@@ -352,9 +352,6 @@ func TestBoardsRoadmapResourceIdentityAndCredentialSafety(t *testing.T) {
 	if client.Boards == nil || client.Roadmap == nil {
 		t.Fatal("client.Boards or client.Roadmap is nil")
 	}
-	if client.Boards != client.Boards || client.Roadmap != client.Roadmap {
-		t.Fatal("resource readers must be stable instances on one client")
-	}
 	other, err := gist.NewClient("secret-token")
 	if err != nil {
 		t.Fatalf("NewClient other: %v", err)

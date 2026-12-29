@@ -567,8 +567,8 @@ func TestNewsShippingPreviewResourceIdentityAndCredentialSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	if client.NewsItems == nil || client.NewsItems != client.NewsItems {
-		t.Fatal("client.NewsItems must be a stable non-nil instance")
+	if client.NewsItems == nil {
+		t.Fatal("client.NewsItems is nil")
 	}
 	other, err := gist.NewClient("secret-token")
 	if err != nil {

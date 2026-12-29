@@ -861,9 +861,6 @@ func TestIdeasResourceIdentityAndCredentialSafety(t *testing.T) {
 	if client.Ideas == nil {
 		t.Fatal("client.Ideas is nil")
 	}
-	if client.Ideas != client.Ideas {
-		t.Fatal("client.Ideas must be the same instance")
-	}
 	other, err := gist.NewClient("secret-token")
 	if err != nil {
 		t.Fatalf("NewClient other: %v", err)

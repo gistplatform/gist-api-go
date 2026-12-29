@@ -446,9 +446,6 @@ func TestIdeaIssuesResourceIdentityAndCredentialSafety(t *testing.T) {
 	if client.IdeaIssues == nil {
 		t.Fatal("client.IdeaIssues is nil")
 	}
-	if client.IdeaIssues != client.IdeaIssues {
-		t.Fatal("client.IdeaIssues must be the same instance")
-	}
 	other, err := gist.NewClient("secret-token")
 	if err != nil {
 		t.Fatalf("NewClient other: %v", err)
@@ -505,7 +502,7 @@ func TestIdeaIssuesScopesValidationAndHiddenWorkspace(t *testing.T) {
 	invalid := `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
 	forbidden := `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
 	readOnly := `{"errors":[{"code":"action_forbidden","message":"This API key is read only"}]}`
-	notFound := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find IdeaIssue"}]}`
+	notFound := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find Idea_issue"}]}`
 	auth := `{"errors":[{"code":"authentication_failed","message":"Access token is missing in the request"}]}`
 	unavailable := `{"errors":[{"code":"service_unavailable","message":"The issue provider is temporarily unavailable"}]}`
 	responses := []struct {
@@ -575,8 +572,8 @@ func TestIdeaIssuesScopesValidationAndHiddenWorkspace(t *testing.T) {
 
 	_, err = client.IdeaIssues.List(ctx, 45)
 	missing, ok := err.(*gist.NotFoundError)
-	if !ok || missing.Status != http.StatusNotFound || missing.Code != "not_found" || missing.Message != "Couldn't find IdeaIssue" {
-		t.Fatalf("hidden list err=%#v, want NotFoundError Couldn't find IdeaIssue", err)
+	if !ok || missing.Status != http.StatusNotFound || missing.Code != "not_found" || missing.Message != "Couldn't find Idea_issue" {
+		t.Fatalf("hidden list err=%#v, want NotFoundError Couldn't find Idea_issue", err)
 	}
 
 	_, err = client.IdeaIssues.Search(ctx, 46, gist.IdeaIssueSearchParams{Provider: "linear", Query: "Export"})
@@ -1246,7 +1243,7 @@ func TestIdeaIssuesSyncErrorMappingAndHTTP200Failures(t *testing.T) {
 	forbidden := `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
 	invalid := `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
 	conflict := `{"errors":[{"code":"not_valid","field":"issue","value":null,"message":"Check the linked issues and request ID"}]}`
-	notFound := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find IdeaIssue"}]}`
+	notFound := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find Idea_issue"}]}`
 	sharedErrors := `{"errors":["Something went wrong. Please try again later."]}`
 	responses := []struct {
 		status int
@@ -1300,8 +1297,8 @@ func TestIdeaIssuesSyncErrorMappingAndHTTP200Failures(t *testing.T) {
 
 	_, err = client.IdeaIssues.Refresh(ctx, 47, 7)
 	missing, ok := err.(*gist.NotFoundError)
-	if !ok || missing.Status != http.StatusNotFound || missing.Code != "not_found" || missing.Message != "Couldn't find IdeaIssue" {
-		t.Fatalf("missing refresh err=%#v, want NotFoundError not_found Couldn't find IdeaIssue", err)
+	if !ok || missing.Status != http.StatusNotFound || missing.Code != "not_found" || missing.Message != "Couldn't find Idea_issue" {
+		t.Fatalf("missing refresh err=%#v, want NotFoundError not_found Couldn't find Idea_issue", err)
 	}
 
 	_, err = client.IdeaIssues.Update(ctx, 48, 7, gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})

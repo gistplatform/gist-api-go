@@ -890,7 +890,7 @@ func TestRES400(t *testing.T) {
 	oauthPath := "/insights/extractions/oauth-42"
 	retryPath := "/insights/extractions/retry-42"
 	forbidden := `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
-	missing := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find InsightExtraction"}]}`
+	missing := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find Insight_extraction"}]}`
 	invalid := `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
 	unavailable := `{"status":"error","errors":"Unavailable"}`
 	authentication := `{"errors":[{"code":"authentication_failed","message":"Invalid access token"}]}`
@@ -940,8 +940,8 @@ func TestRES400(t *testing.T) {
 
 	_, err = other.Insights.Extraction(ctx, "shared-42")
 	notFound, ok := err.(*gist.NotFoundError)
-	if !ok || notFound.Status != http.StatusNotFound || notFound.Code != "not_found" || notFound.Message != "Couldn't find InsightExtraction" {
-		t.Fatalf("other-key extraction err=%#v, want NotFoundError 404 not_found Couldn't find InsightExtraction", err)
+	if !ok || notFound.Status != http.StatusNotFound || notFound.Code != "not_found" || notFound.Message != "Couldn't find Insight_extraction" {
+		t.Fatalf("other-key extraction err=%#v, want NotFoundError 404 not_found Couldn't find Insight_extraction", err)
 	}
 	if strings.Contains(err.Error(), "other-full-key") || strings.Contains(fmt.Sprintf("%#v", err), "other-full-key") {
 		t.Fatalf("other-key extraction diagnostic leaked credential: %v", err)
@@ -1095,11 +1095,7 @@ func TestInsightsExplicitZeroNullsAndOmissions(t *testing.T) {
 }
 
 func TestInsightsExtraMergeAndCallerSafety(t *testing.T) {
-	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
-		if index == 0 {
-			writeJSONBody(w, http.StatusOK, `{"insight":`+insightsExternal42JSON+`}`)
-			return
-		}
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSONBody(w, http.StatusOK, `{"insight":`+insightsExternal42JSON+`}`)
 	})
 	client := mustNewClient(t, server.URL())
@@ -1603,9 +1599,6 @@ func TestInsightsResourceIdentityAndCredentialSafety(t *testing.T) {
 	}
 	if client.Insights == nil {
 		t.Fatal("client.Insights is nil")
-	}
-	if client.Insights != client.Insights {
-		t.Fatal("client.Insights must be the same instance")
 	}
 	other, err := gist.NewClient("secret-token")
 	if err != nil {

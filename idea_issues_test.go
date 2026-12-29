@@ -38,6 +38,67 @@ func ideaIssuesReadOnlyClient(t *testing.T, baseURL string, opts ...gist.Option)
 	return client
 }
 
+func ideaIssuesTokenClient(t *testing.T, token, baseURL string, opts ...gist.Option) *gist.Client {
+	t.Helper()
+	options := []gist.Option{gist.WithBaseURL(baseURL)}
+	options = append(options, opts...)
+	client, err := gist.NewClient(token, options...)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	return client
+}
+
+type ideaIssuesWantRequest struct {
+	method string
+	uri    string
+	auth   string
+	body   string
+}
+
+func assertIdeaIssuesRequests(t *testing.T, server *captureServer, want []ideaIssuesWantRequest) {
+	t.Helper()
+	requests := server.Requests()
+	if len(requests) != len(want) {
+		t.Fatalf("requests=%d, want %d", len(requests), len(want))
+	}
+	for i, expected := range want {
+		request := requests[i]
+		if request.Method != expected.method || request.RequestURI != expected.uri {
+			t.Fatalf("request %d=%#v, want %s %s", i, request, expected.method, expected.uri)
+		}
+		if request.Header.Get("Authorization") != expected.auth {
+			t.Fatalf("request %d Authorization=%q, want %q", i, request.Header.Get("Authorization"), expected.auth)
+		}
+		if expected.body == "" {
+			if request.Header.Get("Content-Type") != "" || len(request.Body) != 0 {
+				t.Fatalf("request %d sent content type or body: %#v", i, request)
+			}
+			continue
+		}
+		contentAssertJSONBody(t, request, expected.body)
+	}
+}
+
+func requireIdeaIssuesPermission(t *testing.T, err error, message string) {
+	t.Helper()
+	permission, ok := err.(*gist.PermissionError)
+	if !ok || permission.Status != http.StatusForbidden || permission.Code != "action_forbidden" || permission.Message != message {
+		t.Fatalf("err=%#v, want PermissionError 403 action_forbidden %q", err, message)
+	}
+}
+
+func requireIdeaIssuesUnprocessable(t *testing.T, err error, status int, code, message string) {
+	t.Helper()
+	unprocessable, ok := err.(*gist.UnprocessableEntityError)
+	if !ok || unprocessable.Status != status || unprocessable.Message != message {
+		t.Fatalf("err=%#v, want UnprocessableEntityError status=%d message=%q", err, status, message)
+	}
+	if code != "" && unprocessable.Code != code {
+		t.Fatalf("code=%#v, want %q", unprocessable.Code, code)
+	}
+}
+
 func TestRES375(t *testing.T) {
 	body := `{"issues":[` + ideaIssuesLinearJSON + `]}`
 	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
@@ -744,6 +805,656 @@ func TestIdeaIssuesRetriesAndWriteSafety(t *testing.T) {
 				}
 				if accepts() != 1 {
 					t.Fatalf("connections=%d, want 1", accepts())
+				}
+				if len(pause.durations()) != 0 {
+					t.Fatalf("pauses=%v, want none", pause.durations())
+				}
+			})
+		}
+	})
+}
+
+func TestRES381(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, ideaIssuesUpdatedListJSON)
+	})
+	client := mustNewClient(t, server.URL())
+	result, err := client.IdeaIssues.Update(context.Background(), 42, 7, gist.IdeaIssueParams{
+		Sync:    contentBool(false),
+		Confirm: contentBool(true),
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertMapJSON(t, result, ideaIssuesUpdatedListJSON)
+	for _, key := range []string{"providers", "github_destination", "jira_destination", "extra"} {
+		if _, exists := result[key]; !exists {
+			t.Fatalf("result missing %q: %#v", key, result)
+		}
+	}
+	for _, absent := range []string{"pages", "next_page"} {
+		if _, exists := result[absent]; exists {
+			t.Fatalf("result unexpectedly contains %q: %#v", absent, result)
+		}
+	}
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{{
+		method: http.MethodPatch,
+		uri:    "/ideas/42/issues/7",
+		auth:   "Bearer tok",
+		body:   `{"sync":false,"confirm":true}`,
+	}})
+}
+
+func TestRES382(t *testing.T) {
+	readOnlyError := `{"errors":[{"code":"action_forbidden","message":"This API key is read only"}]}`
+	forbidden := `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
+	responses := []struct {
+		status int
+		body   string
+	}{
+		{http.StatusForbidden, readOnlyError},
+		{http.StatusForbidden, forbidden},
+	}
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index >= len(responses) {
+			t.Errorf("unexpected extra request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJSONBody(w, responses[index].status, responses[index].body)
+	})
+	pause := &pauseRecorder{}
+	readonly := ideaIssuesReadOnlyClient(t, server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	client := ideaIssuesTokenClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	ctx := context.Background()
+
+	_, err := readonly.IdeaIssues.Update(ctx, 42, 7, gist.IdeaIssueParams{Sync: contentBool(true), Confirm: contentBool(true)})
+	requireIdeaIssuesPermission(t, err, "This API key is read only")
+	_, err = client.IdeaIssues.Update(ctx, 43, 7, gist.IdeaIssueParams{Sync: contentBool(true), Confirm: contentBool(true)})
+	requireIdeaIssuesPermission(t, err, "Feedback access denied")
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want none", pause.durations())
+	}
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{
+		{method: http.MethodPatch, uri: "/ideas/42/issues/7", auth: "Bearer sk-gist-read-only", body: `{"sync":true,"confirm":true}`},
+		{method: http.MethodPatch, uri: "/ideas/43/issues/7", auth: "Bearer tok", body: `{"sync":true,"confirm":true}`},
+	})
+}
+
+func TestRES383(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, ideaIssuesUpdatedListJSON)
+	})
+	client := mustNewClient(t, server.URL())
+	result, err := client.IdeaIssues.Refresh(context.Background(), 42, 7)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	assertMapJSON(t, result, ideaIssuesUpdatedListJSON)
+	for _, key := range []string{"providers", "github_destination", "jira_destination", "extra"} {
+		if _, exists := result[key]; !exists {
+			t.Fatalf("result missing %q: %#v", key, result)
+		}
+	}
+	for _, absent := range []string{"pages", "next_page"} {
+		if _, exists := result[absent]; exists {
+			t.Fatalf("result unexpectedly contains %q: %#v", absent, result)
+		}
+	}
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{{
+		method: http.MethodPost,
+		uri:    "/ideas/42/issues/7/refresh",
+		auth:   "Bearer tok",
+	}})
+}
+
+func TestRES384(t *testing.T) {
+	unavailable := `{"errors":[{"code":"service_unavailable","message":"The issue provider is temporarily unavailable"}]}`
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index != 0 {
+			t.Errorf("unexpected extra request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJSONBody(w, http.StatusServiceUnavailable, unavailable)
+	})
+	pause := &pauseRecorder{}
+	client := mustNewClient(t, server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	_, err := client.IdeaIssues.Refresh(context.Background(), 42, 8)
+	serverErr, ok := err.(*gist.ServerError)
+	if !ok || serverErr.Status != http.StatusServiceUnavailable || serverErr.Code != "service_unavailable" || serverErr.Message != "The issue provider is temporarily unavailable" {
+		t.Fatalf("refresh err=%#v, want ServerError 503 service_unavailable", err)
+	}
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want none", pause.durations())
+	}
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{{
+		method: http.MethodPost,
+		uri:    "/ideas/42/issues/8/refresh",
+		auth:   "Bearer tok",
+	}})
+}
+
+func TestRES385(t *testing.T) {
+	body := `{"accepted":true,"detail":"kept"}`
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, body)
+	})
+	provider := ideaIssuesTokenClient(t, "oauth-provider-27", server.URL())
+	attrs := gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+	}
+	result, err := provider.IdeaIssues.StatusEvent(context.Background(), 42, 7, attrs)
+	if err != nil {
+		t.Fatalf("StatusEvent: %v", err)
+	}
+	assertMapJSON(t, result, body)
+	accepted, ok := result["accepted"].(bool)
+	if !ok || !accepted || result["detail"] != "kept" {
+		t.Fatalf("result=%#v, want accepted true and detail kept", result)
+	}
+	for _, absent := range []string{"pages", "next_page"} {
+		if _, exists := result[absent]; exists {
+			t.Fatalf("result unexpectedly contains %q: %#v", absent, result)
+		}
+	}
+	assertEqual(t, attrs, gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+	})
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{{
+		method: http.MethodPost,
+		uri:    "/ideas/42/issues/7/status",
+		auth:   "Bearer oauth-provider-27",
+		body:   `{"delivery_id":"123e4567-e89b-12d3-a456-426614174000","timestamp":1800000000,"external_id":"ext-7","state_type":"completed"}`,
+	}})
+}
+
+func TestRES386(t *testing.T) {
+	forbidden := `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
+	responses := []struct {
+		status int
+		body   string
+	}{
+		{http.StatusOK, `{"accepted":true}`},
+		{http.StatusOK, `{"accepted":true}`},
+		{http.StatusForbidden, forbidden},
+		{http.StatusForbidden, forbidden},
+	}
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index >= len(responses) {
+			t.Errorf("unexpected extra request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJSONBody(w, responses[index].status, responses[index].body)
+	})
+	provider := ideaIssuesTokenClient(t, "oauth-provider-27", server.URL())
+	workspace := mustNewClient(t, server.URL())
+	other := ideaIssuesTokenClient(t, "oauth-other-app", server.URL())
+	ctx := context.Background()
+	attrs := gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+	}
+	original := gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+	}
+
+	for i := 0; i < 2; i++ {
+		result, err := provider.IdeaIssues.StatusEvent(ctx, 42, 7, attrs)
+		if err != nil {
+			t.Fatalf("StatusEvent %d: %v", i, err)
+		}
+		assertMapJSON(t, result, `{"accepted":true}`)
+	}
+	_, err := workspace.IdeaIssues.StatusEvent(ctx, 43, 7, attrs)
+	requireIdeaIssuesPermission(t, err, "Feedback access denied")
+	_, err = other.IdeaIssues.StatusEvent(ctx, 44, 7, attrs)
+	requireIdeaIssuesPermission(t, err, "Feedback access denied")
+	assertEqual(t, attrs, original)
+	body := `{"delivery_id":"123e4567-e89b-12d3-a456-426614174000","timestamp":1800000000,"external_id":"ext-7","state_type":"completed"}`
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{
+		{method: http.MethodPost, uri: "/ideas/42/issues/7/status", auth: "Bearer oauth-provider-27", body: body},
+		{method: http.MethodPost, uri: "/ideas/42/issues/7/status", auth: "Bearer oauth-provider-27", body: body},
+		{method: http.MethodPost, uri: "/ideas/43/issues/7/status", auth: "Bearer tok", body: body},
+		{method: http.MethodPost, uri: "/ideas/44/issues/7/status", auth: "Bearer oauth-other-app", body: body},
+	})
+}
+
+func TestRES387(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, ideaIssuesUpdatedListJSON)
+	})
+	client := mustNewClient(t, server.URL())
+	result, err := client.IdeaIssues.Unlink(context.Background(), 42, 7, gist.IdeaIssueParams{Confirm: contentBool(true)})
+	if err != nil {
+		t.Fatalf("Unlink: %v", err)
+	}
+	assertMapJSON(t, result, ideaIssuesUpdatedListJSON)
+	for _, key := range []string{"providers", "github_destination", "jira_destination", "extra"} {
+		if _, exists := result[key]; !exists {
+			t.Fatalf("result missing %q: %#v", key, result)
+		}
+	}
+	for _, absent := range []string{"pages", "next_page"} {
+		if _, exists := result[absent]; exists {
+			t.Fatalf("result unexpectedly contains %q: %#v", absent, result)
+		}
+	}
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{{
+		method: http.MethodDelete,
+		uri:    "/ideas/42/issues/7",
+		auth:   "Bearer tok",
+		body:   `{"confirm":true}`,
+	}})
+}
+
+func TestRES388(t *testing.T) {
+	invalid := `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index >= 2 {
+			t.Errorf("unexpected extra request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJSONBody(w, http.StatusUnprocessableEntity, invalid)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	attrs := gist.IdeaIssueParams{Confirm: contentBool(false)}
+	_, err := client.IdeaIssues.Unlink(ctx, 42, 8, attrs)
+	requireIdeaIssuesUnprocessable(t, err, http.StatusUnprocessableEntity, "invalid_record", "Invalid Feedback parameters")
+	if attrs.Confirm == nil || *attrs.Confirm {
+		t.Fatalf("attrs mutated: %#v", attrs)
+	}
+	_, err = client.IdeaIssues.Unlink(ctx, 42, 9, gist.IdeaIssueParams{})
+	requireIdeaIssuesUnprocessable(t, err, http.StatusUnprocessableEntity, "invalid_record", "Invalid Feedback parameters")
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{
+		{method: http.MethodDelete, uri: "/ideas/42/issues/8", auth: "Bearer tok", body: `{"confirm":false}`},
+		{method: http.MethodDelete, uri: "/ideas/42/issues/9", auth: "Bearer tok", body: `{}`},
+	})
+}
+
+func TestIdeaIssuesSyncInvalidIDsDoNotDispatch(t *testing.T) {
+	client := mustNewClient(t, contentNoRequestServer(t).URL())
+	ctx := context.Background()
+	event := gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+	}
+	for _, invalid := range []any{nil, "", " ", ".", ".."} {
+		required := invalid == nil || invalid == "" || invalid == " "
+		ideaMessage := "idea_id is required"
+		issueMessage := "issue_id is required"
+		if !required {
+			ideaMessage = "idea_id is invalid"
+			issueMessage = "issue_id is invalid"
+		}
+		_, err := client.IdeaIssues.Update(ctx, invalid, 7, gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})
+		requireArgError(t, err, ideaMessage)
+		_, err = client.IdeaIssues.Refresh(ctx, invalid, 7)
+		requireArgError(t, err, ideaMessage)
+		_, err = client.IdeaIssues.StatusEvent(ctx, invalid, 7, event)
+		requireArgError(t, err, ideaMessage)
+		_, err = client.IdeaIssues.Unlink(ctx, invalid, 7, gist.IdeaIssueParams{Confirm: contentBool(true)})
+		requireArgError(t, err, ideaMessage)
+		_, err = client.IdeaIssues.Update(ctx, 42, invalid, gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})
+		requireArgError(t, err, issueMessage)
+		_, err = client.IdeaIssues.Refresh(ctx, 42, invalid)
+		requireArgError(t, err, issueMessage)
+		_, err = client.IdeaIssues.StatusEvent(ctx, 42, invalid, event)
+		requireArgError(t, err, issueMessage)
+		_, err = client.IdeaIssues.Unlink(ctx, 42, invalid, gist.IdeaIssueParams{Confirm: contentBool(true)})
+		requireArgError(t, err, issueMessage)
+	}
+	_, err := client.IdeaIssues.Update(ctx, ".", ".", gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})
+	requireArgError(t, err, "idea_id is invalid")
+}
+
+func TestIdeaIssuesSyncPercentEncodesBothIDs(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		switch index {
+		case 0, 1, 3:
+			writeJSONBody(w, http.StatusOK, `{"issues":[]}`)
+		case 2:
+			writeJSONBody(w, http.StatusOK, `{"accepted":true}`)
+		default:
+			t.Errorf("unexpected extra request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	idea := "proj/42 +@"
+	issue := "7.8/x"
+	base := "/ideas/proj%2F42%20%2B%40/issues/7%2E8%2Fx"
+	event := gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+	}
+	updated, err := client.IdeaIssues.Update(ctx, idea, issue, gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertMapJSON(t, updated, `{"issues":[]}`)
+	refreshed, err := client.IdeaIssues.Refresh(ctx, idea, issue)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	assertMapJSON(t, refreshed, `{"issues":[]}`)
+	accepted, err := client.IdeaIssues.StatusEvent(ctx, idea, issue, event)
+	if err != nil {
+		t.Fatalf("StatusEvent: %v", err)
+	}
+	assertMapJSON(t, accepted, `{"accepted":true}`)
+	unlinked, err := client.IdeaIssues.Unlink(ctx, idea, issue, gist.IdeaIssueParams{Confirm: contentBool(true)})
+	if err != nil {
+		t.Fatalf("Unlink: %v", err)
+	}
+	assertMapJSON(t, unlinked, `{"issues":[]}`)
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{
+		{method: http.MethodPatch, uri: base, auth: "Bearer tok", body: `{"sync":false,"confirm":true}`},
+		{method: http.MethodPost, uri: base + "/refresh", auth: "Bearer tok"},
+		{method: http.MethodPost, uri: base + "/status", auth: "Bearer tok", body: `{"delivery_id":"123e4567-e89b-12d3-a456-426614174000","timestamp":1800000000,"external_id":"ext-7","state_type":"completed"}`},
+		{method: http.MethodDelete, uri: base, auth: "Bearer tok", body: `{"confirm":true}`},
+	})
+}
+
+func TestIdeaIssuesSyncMergesExtraWithoutMutatingCallerInputs(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		switch index {
+		case 0, 2:
+			writeJSONBody(w, http.StatusOK, `{"issues":[]}`)
+		case 1:
+			writeJSONBody(w, http.StatusOK, `{"accepted":true}`)
+		default:
+			t.Errorf("unexpected extra request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	updateExtra := gist.Extra{"sync": true, "confirm": false, "note": "kept"}
+	updateParams := gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true), Extra: updateExtra}
+	updated, err := client.IdeaIssues.Update(ctx, 42, 7, updateParams)
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertMapJSON(t, updated, `{"issues":[]}`)
+
+	eventExtra := gist.Extra{
+		"delivery_id": "old-id",
+		"timestamp":   1,
+		"external_id": "old-ext",
+		"state_type":  "open",
+		"extra_key":   "kept",
+	}
+	eventParams := gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+		Extra:      eventExtra,
+	}
+	accepted, err := client.IdeaIssues.StatusEvent(ctx, 42, 7, eventParams)
+	if err != nil {
+		t.Fatalf("StatusEvent: %v", err)
+	}
+	assertMapJSON(t, accepted, `{"accepted":true}`)
+
+	unlinkExtra := gist.Extra{"confirm": false, "note": "kept"}
+	unlinkParams := gist.IdeaIssueParams{Confirm: contentBool(true), Extra: unlinkExtra}
+	unlinked, err := client.IdeaIssues.Unlink(ctx, 42, 8, unlinkParams)
+	if err != nil {
+		t.Fatalf("Unlink: %v", err)
+	}
+	assertMapJSON(t, unlinked, `{"issues":[]}`)
+
+	assertEqual(t, updateExtra, gist.Extra{"sync": true, "confirm": false, "note": "kept"})
+	assertEqual(t, eventExtra, gist.Extra{
+		"delivery_id": "old-id",
+		"timestamp":   1,
+		"external_id": "old-ext",
+		"state_type":  "open",
+		"extra_key":   "kept",
+	})
+	assertEqual(t, unlinkExtra, gist.Extra{"confirm": false, "note": "kept"})
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{
+		{method: http.MethodPatch, uri: "/ideas/42/issues/7", auth: "Bearer tok", body: `{"sync":false,"confirm":true,"note":"kept"}`},
+		{method: http.MethodPost, uri: "/ideas/42/issues/7/status", auth: "Bearer tok", body: `{"delivery_id":"123e4567-e89b-12d3-a456-426614174000","timestamp":1800000000,"external_id":"ext-7","state_type":"completed","extra_key":"kept"}`},
+		{method: http.MethodDelete, uri: "/ideas/42/issues/8", auth: "Bearer tok", body: `{"confirm":true,"note":"kept"}`},
+	})
+}
+
+func TestIdeaIssuesSyncErrorMappingAndHTTP200Failures(t *testing.T) {
+	readOnlyError := `{"errors":[{"code":"action_forbidden","message":"This API key is read only"}]}`
+	forbidden := `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
+	invalid := `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
+	conflict := `{"errors":[{"code":"not_valid","field":"issue","value":null,"message":"Check the linked issues and request ID"}]}`
+	notFound := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find IdeaIssue"}]}`
+	sharedErrors := `{"errors":["Something went wrong. Please try again later."]}`
+	responses := []struct {
+		status int
+		body   string
+	}{
+		{http.StatusForbidden, readOnlyError},
+		{http.StatusForbidden, readOnlyError},
+		{http.StatusForbidden, forbidden},
+		{http.StatusUnprocessableEntity, invalid},
+		{http.StatusUnprocessableEntity, invalid},
+		{http.StatusConflict, conflict},
+		{http.StatusNotFound, notFound},
+		{http.StatusOK, sharedErrors},
+		{http.StatusOK, sharedErrors},
+	}
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index >= len(responses) {
+			t.Errorf("unexpected extra request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJSONBody(w, responses[index].status, responses[index].body)
+	})
+	pause := &pauseRecorder{}
+	options := []gist.Option{gist.WithMaxRetries(2), gist.WithPause(pause.record)}
+	readonly := ideaIssuesReadOnlyClient(t, server.URL(), options...)
+	provider := ideaIssuesTokenClient(t, "oauth-provider-27", server.URL(), options...)
+	oauthWrite := ideaIssuesTokenClient(t, "oauth-write-ideas", server.URL(), options...)
+	client := ideaIssuesTokenClient(t, "tok", server.URL(), options...)
+	ctx := context.Background()
+
+	_, err := readonly.IdeaIssues.Refresh(ctx, 42, 7)
+	requireIdeaIssuesPermission(t, err, "This API key is read only")
+	_, err = readonly.IdeaIssues.Unlink(ctx, 42, 7, gist.IdeaIssueParams{Confirm: contentBool(true)})
+	requireIdeaIssuesPermission(t, err, "This API key is read only")
+	_, err = oauthWrite.IdeaIssues.Refresh(ctx, 43, 7)
+	requireIdeaIssuesPermission(t, err, "Feedback access denied")
+
+	invalidUpdateExtra := gist.Extra{"sync": "no", "confirm": false}
+	_, err = client.IdeaIssues.Update(ctx, 44, 7, gist.IdeaIssueParams{Extra: invalidUpdateExtra})
+	requireIdeaIssuesUnprocessable(t, err, http.StatusUnprocessableEntity, "invalid_record", "Invalid Feedback parameters")
+	assertEqual(t, invalidUpdateExtra, gist.Extra{"sync": "no", "confirm": false})
+
+	invalidEventExtra := gist.Extra{"timestamp": "now", "external_id": "ext-7", "state_type": "completed"}
+	_, err = provider.IdeaIssues.StatusEvent(ctx, 45, 7, gist.IdeaIssueParams{DeliveryID: "not-a-uuid", Extra: invalidEventExtra})
+	requireIdeaIssuesUnprocessable(t, err, http.StatusUnprocessableEntity, "invalid_record", "Invalid Feedback parameters")
+	assertEqual(t, invalidEventExtra, gist.Extra{"timestamp": "now", "external_id": "ext-7", "state_type": "completed"})
+
+	_, err = client.IdeaIssues.Refresh(ctx, 46, 7)
+	requireIdeaIssueConflict(t, err)
+
+	_, err = client.IdeaIssues.Refresh(ctx, 47, 7)
+	missing, ok := err.(*gist.NotFoundError)
+	if !ok || missing.Status != http.StatusNotFound || missing.Code != "not_found" || missing.Message != "Couldn't find IdeaIssue" {
+		t.Fatalf("missing refresh err=%#v, want NotFoundError not_found Couldn't find IdeaIssue", err)
+	}
+
+	_, err = client.IdeaIssues.Update(ctx, 48, 7, gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})
+	requireIdeaIssuesUnprocessable(t, err, http.StatusOK, "", "Something went wrong. Please try again later.")
+
+	validEvent := gist.IdeaIssueParams{
+		DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+		Timestamp:  1800000000,
+		ExternalID: "ext-7",
+		StateType:  "completed",
+	}
+	_, err = provider.IdeaIssues.StatusEvent(ctx, 49, 7, validEvent)
+	requireIdeaIssuesUnprocessable(t, err, http.StatusOK, "", "Something went wrong. Please try again later.")
+
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want none", pause.durations())
+	}
+	assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{
+		{method: http.MethodPost, uri: "/ideas/42/issues/7/refresh", auth: "Bearer sk-gist-read-only"},
+		{method: http.MethodDelete, uri: "/ideas/42/issues/7", auth: "Bearer sk-gist-read-only", body: `{"confirm":true}`},
+		{method: http.MethodPost, uri: "/ideas/43/issues/7/refresh", auth: "Bearer oauth-write-ideas"},
+		{method: http.MethodPatch, uri: "/ideas/44/issues/7", auth: "Bearer tok", body: `{"sync":"no","confirm":false}`},
+		{method: http.MethodPost, uri: "/ideas/45/issues/7/status", auth: "Bearer oauth-provider-27", body: `{"delivery_id":"not-a-uuid","timestamp":"now","external_id":"ext-7","state_type":"completed"}`},
+		{method: http.MethodPost, uri: "/ideas/46/issues/7/refresh", auth: "Bearer tok"},
+		{method: http.MethodPost, uri: "/ideas/47/issues/7/refresh", auth: "Bearer tok"},
+		{method: http.MethodPatch, uri: "/ideas/48/issues/7", auth: "Bearer tok", body: `{"sync":false,"confirm":true}`},
+		{method: http.MethodPost, uri: "/ideas/49/issues/7/status", auth: "Bearer oauth-provider-27", body: `{"delivery_id":"123e4567-e89b-12d3-a456-426614174000","timestamp":1800000000,"external_id":"ext-7","state_type":"completed"}`},
+	})
+}
+
+func TestIdeaIssuesSyncRetriesAndWriteSafety(t *testing.T) {
+	t.Run("429 writes retry with identical bodies and 5xx writes do not replay", func(t *testing.T) {
+		rateLimit := `{"message":"Too many requests"}`
+		unavailable := `{"status":"error","errors":"Unavailable"}`
+		responses := []struct {
+			status int
+			body   string
+		}{
+			{http.StatusTooManyRequests, rateLimit},
+			{http.StatusOK, ideaIssuesUpdatedListJSON},
+			{http.StatusTooManyRequests, rateLimit},
+			{http.StatusOK, ideaIssuesUpdatedListJSON},
+			{http.StatusTooManyRequests, rateLimit},
+			{http.StatusOK, `{"accepted":true}`},
+			{http.StatusTooManyRequests, rateLimit},
+			{http.StatusOK, ideaIssuesUpdatedListJSON},
+			{http.StatusServiceUnavailable, unavailable},
+			{http.StatusServiceUnavailable, unavailable},
+		}
+		server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+			if index >= len(responses) {
+				t.Errorf("unexpected extra request %d", index)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			writeJSONBody(w, responses[index].status, responses[index].body)
+		})
+		pause := &pauseRecorder{}
+		options := []gist.Option{gist.WithMaxRetries(2), gist.WithPause(pause.record)}
+		retrying := ideaIssuesTokenClient(t, "tok", server.URL(), options...)
+		providerRetrying := ideaIssuesTokenClient(t, "oauth-provider-27", server.URL(), options...)
+		ctx := context.Background()
+
+		updated, err := retrying.IdeaIssues.Update(ctx, 42, 7, gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})
+		if err != nil {
+			t.Fatalf("Update 429 retry: %v", err)
+		}
+		assertMapJSON(t, updated, ideaIssuesUpdatedListJSON)
+		refreshed, err := retrying.IdeaIssues.Refresh(ctx, 42, 7)
+		if err != nil {
+			t.Fatalf("Refresh 429 retry: %v", err)
+		}
+		assertMapJSON(t, refreshed, ideaIssuesUpdatedListJSON)
+		eventAttrs := gist.IdeaIssueParams{
+			DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+			Timestamp:  1800000000,
+			ExternalID: "ext-7",
+			StateType:  "completed",
+		}
+		originalEventAttrs := gist.IdeaIssueParams{
+			DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+			Timestamp:  1800000000,
+			ExternalID: "ext-7",
+			StateType:  "completed",
+		}
+		accepted, err := providerRetrying.IdeaIssues.StatusEvent(ctx, 42, 7, eventAttrs)
+		if err != nil {
+			t.Fatalf("StatusEvent 429 retry: %v", err)
+		}
+		assertMapJSON(t, accepted, `{"accepted":true}`)
+		unlinked, err := retrying.IdeaIssues.Unlink(ctx, 42, 8, gist.IdeaIssueParams{Confirm: contentBool(true)})
+		if err != nil {
+			t.Fatalf("Unlink 429 retry: %v", err)
+		}
+		assertMapJSON(t, unlinked, ideaIssuesUpdatedListJSON)
+		assertEqual(t, eventAttrs, originalEventAttrs)
+
+		_, err = retrying.IdeaIssues.Update(ctx, 42, 9, gist.IdeaIssueParams{Sync: contentBool(true), Confirm: contentBool(true)})
+		serverErr, ok := err.(*gist.ServerError)
+		if !ok || serverErr.Status != http.StatusServiceUnavailable || serverErr.Message != "Unavailable" {
+			t.Fatalf("failed update err=%#v, want ServerError 503 Unavailable", err)
+		}
+		failedEvent := gist.IdeaIssueParams{
+			DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+			Timestamp:  1800000000,
+			ExternalID: "ext-9",
+			StateType:  "completed",
+		}
+		_, err = providerRetrying.IdeaIssues.StatusEvent(ctx, 42, 9, failedEvent)
+		serverErr, ok = err.(*gist.ServerError)
+		if !ok || serverErr.Status != http.StatusServiceUnavailable || serverErr.Message != "Unavailable" {
+			t.Fatalf("failed event err=%#v, want ServerError 503 Unavailable", err)
+		}
+		if len(pause.durations()) != 4 {
+			t.Fatalf("pauses=%v, want 4", pause.durations())
+		}
+		eventBody := `{"delivery_id":"123e4567-e89b-12d3-a456-426614174000","timestamp":1800000000,"external_id":"ext-7","state_type":"completed"}`
+		assertIdeaIssuesRequests(t, server, []ideaIssuesWantRequest{
+			{method: http.MethodPatch, uri: "/ideas/42/issues/7", auth: "Bearer tok", body: `{"sync":false,"confirm":true}`},
+			{method: http.MethodPatch, uri: "/ideas/42/issues/7", auth: "Bearer tok", body: `{"sync":false,"confirm":true}`},
+			{method: http.MethodPost, uri: "/ideas/42/issues/7/refresh", auth: "Bearer tok"},
+			{method: http.MethodPost, uri: "/ideas/42/issues/7/refresh", auth: "Bearer tok"},
+			{method: http.MethodPost, uri: "/ideas/42/issues/7/status", auth: "Bearer oauth-provider-27", body: eventBody},
+			{method: http.MethodPost, uri: "/ideas/42/issues/7/status", auth: "Bearer oauth-provider-27", body: eventBody},
+			{method: http.MethodDelete, uri: "/ideas/42/issues/8", auth: "Bearer tok", body: `{"confirm":true}`},
+			{method: http.MethodDelete, uri: "/ideas/42/issues/8", auth: "Bearer tok", body: `{"confirm":true}`},
+			{method: http.MethodPatch, uri: "/ideas/42/issues/9", auth: "Bearer tok", body: `{"sync":true,"confirm":true}`},
+			{method: http.MethodPost, uri: "/ideas/42/issues/9/status", auth: "Bearer oauth-provider-27", body: `{"delivery_id":"123e4567-e89b-12d3-a456-426614174000","timestamp":1800000000,"external_id":"ext-9","state_type":"completed"}`},
+		})
+	})
+
+	t.Run("read timeout never replays refresh or unlink", func(t *testing.T) {
+		for _, name := range []string{"refresh", "unlink"} {
+			t.Run(name, func(t *testing.T) {
+				slow, count := startSlowServer(t, true, `{"issues":[]}`)
+				pause := &pauseRecorder{}
+				client := mustNewClient(t, slow.URL, gist.WithReadTimeout(40*time.Millisecond), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+				ctx := context.Background()
+				var err error
+				if name == "refresh" {
+					_, err = client.IdeaIssues.Refresh(ctx, 42, 9)
+				} else {
+					_, err = client.IdeaIssues.Unlink(ctx, 42, 10, gist.IdeaIssueParams{Confirm: contentBool(true)})
+				}
+				connErr, ok := err.(*gist.ConnectionError)
+				if !ok {
+					t.Fatalf("got %T: %v, want ConnectionError", err, err)
+				}
+				if !isTimeoutChain(connErr.Cause) {
+					t.Fatalf("cause=%T %v, want timeout cause", connErr.Cause, connErr.Cause)
+				}
+				if count.Load() != 1 {
+					t.Fatalf("requests=%d, want 1", count.Load())
 				}
 				if len(pause.durations()) != 0 {
 					t.Fatalf("pauses=%v, want none", pause.durations())

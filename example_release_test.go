@@ -106,6 +106,8 @@ func TestReleaseMetadata(t *testing.T) {
 		"Ideas.List", "Ideas.Find", "Ideas.Create", "Ideas.Update", "Ideas.StatusPreview", "Ideas.ChangeStatus",
 		"IdeaListParams", "IdeaParams", "IdeaStatusParams", "read_ideas", "write_ideas", "publish_feedback",
 		"IdeaIssues.List", "IdeaIssues.Search", "IdeaIssues.Create", "IdeaIssueSearchParams", "IdeaIssueParams",
+		"IdeaIssues.Update", "IdeaIssues.Refresh", "IdeaIssues.StatusEvent", "IdeaIssues.Unlink",
+		"Sync", "DeliveryID", "Timestamp", "ExternalID", "StateType", "delivery_id", "state_type", "accepted",
 		"request_id", "confirm", "github_destination", "jira_destination", "providers",
 		"json.Number", "Extra", "CORE-038", "APIError", "raw response body",
 		"NextPage", "Pager", "page.All(ctx)", "Go 1.23",

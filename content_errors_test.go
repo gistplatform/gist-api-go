@@ -114,6 +114,24 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 			_, err := client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{Identifier: "ENG-7"})
 			return err
 		}},
+		{"idea_issues.update", func() error {
+			_, err := client.IdeaIssues.Update(ctx, 42, 7, gist.IdeaIssueParams{Sync: contentBool(false), Confirm: contentBool(true)})
+			return err
+		}},
+		{"idea_issues.refresh", func() error { _, err := client.IdeaIssues.Refresh(ctx, 42, 7); return err }},
+		{"idea_issues.status_event", func() error {
+			_, err := client.IdeaIssues.StatusEvent(ctx, 42, 7, gist.IdeaIssueParams{
+				DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+				Timestamp:  1800000000,
+				ExternalID: "ext-7",
+				StateType:  "completed",
+			})
+			return err
+		}},
+		{"idea_issues.unlink", func() error {
+			_, err := client.IdeaIssues.Unlink(ctx, 42, 7, gist.IdeaIssueParams{Confirm: contentBool(true)})
+			return err
+		}},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

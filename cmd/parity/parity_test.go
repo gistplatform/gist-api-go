@@ -16,11 +16,11 @@ func TestDefaultInventoryIsCompleteAndValid(t *testing.T) {
 	if err := validateInventory(inv); err != nil {
 		t.Fatalf("default inventory invalid: %v", err)
 	}
-	if len(inv.Operations) != 165 {
-		t.Fatalf("operations = %d, want 165", len(inv.Operations))
+	if len(inv.Operations) != 169 {
+		t.Fatalf("operations = %d, want 169", len(inv.Operations))
 	}
-	if len(inv.Cases) != 512 {
-		t.Fatalf("cases = %d, want 512", len(inv.Cases))
+	if len(inv.Cases) != 520 {
+		t.Fatalf("cases = %d, want 520", len(inv.Cases))
 	}
 	ops := map[string]bool{}
 	for _, op := range inv.Operations {
@@ -29,15 +29,15 @@ func TestDefaultInventoryIsCompleteAndValid(t *testing.T) {
 		}
 		ops[op] = true
 	}
-	wantCases := make([]string, 0, 512)
+	wantCases := make([]string, 0, 520)
 	for i := 1; i <= 132; i++ {
 		wantCases = append(wantCases, fmt.Sprintf("CORE-%03d", i))
 	}
-	for i := 1; i <= 380; i++ {
+	for i := 1; i <= 388; i++ {
 		wantCases = append(wantCases, fmt.Sprintf("RES-%03d", i))
 	}
 	if strings.Join(inv.Cases, ",") != strings.Join(wantCases, ",") {
-		t.Fatalf("case inventory does not match CORE-001..132 + RES-001..380")
+		t.Fatalf("case inventory does not match CORE-001..132 + RES-001..388")
 	}
 	for op, cases := range inv.OperationCases {
 		if !ops[op] {
@@ -143,6 +143,17 @@ func TestDefaultInventoryIsCompleteAndValid(t *testing.T) {
 			t.Fatalf("operationCases[%s] = %q, want %q", op, got, want)
 		}
 	}
+	wantIdeaIssueSyncMappings := map[string]string{
+		"idea_issues.update":       "RES-381,RES-382",
+		"idea_issues.refresh":      "RES-383,RES-384",
+		"idea_issues.status_event": "RES-385,RES-386",
+		"idea_issues.unlink":       "RES-387,RES-388",
+	}
+	for op, want := range wantIdeaIssueSyncMappings {
+		if got := strings.Join(inv.OperationCases[op], ","); got != want {
+			t.Fatalf("operationCases[%s] = %q, want %q", op, got, want)
+		}
+	}
 	// Every operation must have a case mapping or be explicitly discoverable
 	// from an extra operation test. The three company_notes methods have no
 	// contract case in the reference suite.
@@ -204,7 +215,7 @@ func TestValidateInventoryRejectsBadShapes(t *testing.T) {
 			mutate: func(inv *parityInventory) {
 				inv.Operations = inv.Operations[:len(inv.Operations)-1]
 			},
-			want: "165",
+			want: "169",
 		},
 		{
 			name: "missing new case",
@@ -373,6 +384,34 @@ func TestValidateInventoryRejectsBadShapes(t *testing.T) {
 				inv.Cases = removeString(inv.Cases, "RES-379")
 			},
 			want: "RES-379",
+		},
+		{
+			name: "missing idea issue update case",
+			mutate: func(inv *parityInventory) {
+				inv.Cases = removeString(inv.Cases, "RES-381")
+			},
+			want: "RES-381",
+		},
+		{
+			name: "missing idea issue refresh case",
+			mutate: func(inv *parityInventory) {
+				inv.Cases = removeString(inv.Cases, "RES-383")
+			},
+			want: "RES-383",
+		},
+		{
+			name: "missing idea issue status event case",
+			mutate: func(inv *parityInventory) {
+				inv.Cases = removeString(inv.Cases, "RES-385")
+			},
+			want: "RES-385",
+		},
+		{
+			name: "missing idea issue unlink case",
+			mutate: func(inv *parityInventory) {
+				inv.Cases = removeString(inv.Cases, "RES-387")
+			},
+			want: "RES-387",
 		},
 		{
 			name:   "extra case",
@@ -548,6 +587,34 @@ func TestValidateInventoryRejectsBadShapes(t *testing.T) {
 			want: "unknown case",
 		},
 		{
+			name: "stale idea issue update mapped case",
+			mutate: func(inv *parityInventory) {
+				inv.OperationCases["idea_issues.update"] = []string{"RES-999"}
+			},
+			want: "unknown case",
+		},
+		{
+			name: "stale idea issue refresh mapped case",
+			mutate: func(inv *parityInventory) {
+				inv.OperationCases["idea_issues.refresh"] = []string{"RES-999"}
+			},
+			want: "unknown case",
+		},
+		{
+			name: "stale idea issue status event mapped case",
+			mutate: func(inv *parityInventory) {
+				inv.OperationCases["idea_issues.status_event"] = []string{"RES-999"}
+			},
+			want: "unknown case",
+		},
+		{
+			name: "stale idea issue unlink mapped case",
+			mutate: func(inv *parityInventory) {
+				inv.OperationCases["idea_issues.unlink"] = []string{"RES-999"}
+			},
+			want: "unknown case",
+		},
+		{
 			name: "unknown mapped operation",
 			mutate: func(inv *parityInventory) {
 				inv.OperationCases["nope.list"] = []string{"RES-001"}
@@ -649,6 +716,10 @@ func TestOperationSelectorUsesGoPascalCaseNames(t *testing.T) {
 		{"idea_issues.list", "IdeaIssues.List"},
 		{"idea_issues.search", "IdeaIssues.Search"},
 		{"idea_issues.create", "IdeaIssues.Create"},
+		{"idea_issues.update", "IdeaIssues.Update"},
+		{"idea_issues.refresh", "IdeaIssues.Refresh"},
+		{"idea_issues.status_event", "IdeaIssues.StatusEvent"},
+		{"idea_issues.unlink", "IdeaIssues.Unlink"},
 		// Case and acronym rules for drift additions.
 		{"client.api_url", "APIURL"},
 		{"ecommerce.orders.find_by_id", "Ecommerce.Orders.FindByID"},
@@ -730,6 +801,10 @@ func TestAllInventoryOperationsMapToDistinctSelectors(t *testing.T) {
 		"IdeaIssues.List",
 		"IdeaIssues.Search",
 		"IdeaIssues.Create",
+		"IdeaIssues.Update",
+		"IdeaIssues.Refresh",
+		"IdeaIssues.StatusEvent",
+		"IdeaIssues.Unlink",
 	} {
 		if _, ok := seen[key]; !ok {
 			t.Errorf("expected selector %q in mapped inventory", key)
@@ -796,6 +871,8 @@ func TestCaseTestNames(t *testing.T) {
 		"RES-363", "RES-364", "RES-365", "RES-366", "RES-367", "RES-368",
 		"RES-369", "RES-370", "RES-371", "RES-372", "RES-373", "RES-374",
 		"RES-375", "RES-376", "RES-377", "RES-378", "RES-379", "RES-380",
+		"RES-381", "RES-382", "RES-383", "RES-384", "RES-385", "RES-386",
+		"RES-387", "RES-388",
 	} {
 		want := "Test" + strings.ReplaceAll(id, "-", "")
 		if got := caseTestName(id); got != want {
@@ -1025,6 +1102,30 @@ func TestCompareContractRejectsDrift(t *testing.T) {
 			wantText: "idea_issues.create",
 		},
 		{
+			name:     "missing idea issues update operation",
+			ops:      removeString(inv.Operations, "idea_issues.update"),
+			cases:    inv.Cases,
+			wantText: "idea_issues.update",
+		},
+		{
+			name:     "missing idea issues refresh operation",
+			ops:      removeString(inv.Operations, "idea_issues.refresh"),
+			cases:    inv.Cases,
+			wantText: "idea_issues.refresh",
+		},
+		{
+			name:     "missing idea issues status event operation",
+			ops:      removeString(inv.Operations, "idea_issues.status_event"),
+			cases:    inv.Cases,
+			wantText: "idea_issues.status_event",
+		},
+		{
+			name:     "missing idea issues unlink operation",
+			ops:      removeString(inv.Operations, "idea_issues.unlink"),
+			cases:    inv.Cases,
+			wantText: "idea_issues.unlink",
+		},
+		{
 			name:     "missing case",
 			ops:      inv.Operations,
 			cases:    removeString(inv.Cases, "RES-310"),
@@ -1173,6 +1274,30 @@ func TestCompareContractRejectsDrift(t *testing.T) {
 			ops:      inv.Operations,
 			cases:    removeString(inv.Cases, "RES-379"),
 			wantText: "RES-379",
+		},
+		{
+			name:     "missing idea issue update case",
+			ops:      inv.Operations,
+			cases:    removeString(inv.Cases, "RES-381"),
+			wantText: "RES-381",
+		},
+		{
+			name:     "missing idea issue refresh case",
+			ops:      inv.Operations,
+			cases:    removeString(inv.Cases, "RES-383"),
+			wantText: "RES-383",
+		},
+		{
+			name:     "missing idea issue status event case",
+			ops:      inv.Operations,
+			cases:    removeString(inv.Cases, "RES-385"),
+			wantText: "RES-385",
+		},
+		{
+			name:     "missing idea issue unlink case",
+			ops:      inv.Operations,
+			cases:    removeString(inv.Cases, "RES-387"),
+			wantText: "RES-387",
 		},
 		{
 			name:     "extra case",
@@ -1489,11 +1614,11 @@ func TestEvaluateTestsCoversAllOperationsAndCases(t *testing.T) {
 	if len(summary.Failed) != 0 || len(summary.Skipped) != 0 {
 		t.Fatalf("unexpected failures/skips: %+v", summary)
 	}
-	if !summary.TopPassed["TestCORE001"] || !summary.TopPassed["TestRES310"] || !summary.TopPassed["TestRES320"] || !summary.TopPassed["TestRES328"] || !summary.TopPassed["TestRES338"] || !summary.TopPassed["TestRES340"] || !summary.TopPassed["TestRES346"] || !summary.TopPassed["TestRES347"] || !summary.TopPassed["TestRES354"] || !summary.TopPassed["TestRES355"] || !summary.TopPassed["TestRES362"] || !summary.TopPassed["TestRES363"] || !summary.TopPassed["TestRES364"] || !summary.TopPassed["TestRES365"] || !summary.TopPassed["TestRES366"] || !summary.TopPassed["TestRES367"] || !summary.TopPassed["TestRES368"] || !summary.TopPassed["TestRES369"] || !summary.TopPassed["TestRES370"] || !summary.TopPassed["TestRES371"] || !summary.TopPassed["TestRES372"] || !summary.TopPassed["TestRES373"] || !summary.TopPassed["TestRES374"] || !summary.TopPassed["TestRES375"] || !summary.TopPassed["TestRES376"] || !summary.TopPassed["TestRES377"] || !summary.TopPassed["TestRES378"] || !summary.TopPassed["TestRES379"] || !summary.TopPassed["TestRES380"] {
+	if !summary.TopPassed["TestCORE001"] || !summary.TopPassed["TestRES310"] || !summary.TopPassed["TestRES320"] || !summary.TopPassed["TestRES328"] || !summary.TopPassed["TestRES338"] || !summary.TopPassed["TestRES340"] || !summary.TopPassed["TestRES346"] || !summary.TopPassed["TestRES347"] || !summary.TopPassed["TestRES354"] || !summary.TopPassed["TestRES355"] || !summary.TopPassed["TestRES362"] || !summary.TopPassed["TestRES363"] || !summary.TopPassed["TestRES364"] || !summary.TopPassed["TestRES365"] || !summary.TopPassed["TestRES366"] || !summary.TopPassed["TestRES367"] || !summary.TopPassed["TestRES368"] || !summary.TopPassed["TestRES369"] || !summary.TopPassed["TestRES370"] || !summary.TopPassed["TestRES371"] || !summary.TopPassed["TestRES372"] || !summary.TopPassed["TestRES373"] || !summary.TopPassed["TestRES374"] || !summary.TopPassed["TestRES375"] || !summary.TopPassed["TestRES376"] || !summary.TopPassed["TestRES377"] || !summary.TopPassed["TestRES378"] || !summary.TopPassed["TestRES379"] || !summary.TopPassed["TestRES380"] || !summary.TopPassed["TestRES381"] || !summary.TopPassed["TestRES382"] || !summary.TopPassed["TestRES383"] || !summary.TopPassed["TestRES384"] || !summary.TopPassed["TestRES385"] || !summary.TopPassed["TestRES386"] || !summary.TopPassed["TestRES387"] || !summary.TopPassed["TestRES388"] {
 		t.Fatalf("required tests not recorded as passing")
 	}
-	if len(opTests) != 165 {
-		t.Fatalf("operation coverage = %d, want 165", len(opTests))
+	if len(opTests) != 169 {
+		t.Fatalf("operation coverage = %d, want 169", len(opTests))
 	}
 	for _, op := range inv.Operations {
 		if len(opTests[op]) == 0 {
@@ -1577,6 +1702,14 @@ func TestEvaluateTestsCoversAllOperationsAndCases(t *testing.T) {
 	assertContainsTest(t, opTests["idea_issues.search"], "TestRES378")
 	assertContainsTest(t, opTests["idea_issues.create"], "TestRES379")
 	assertContainsTest(t, opTests["idea_issues.create"], "TestRES380")
+	assertContainsTest(t, opTests["idea_issues.update"], "TestRES381")
+	assertContainsTest(t, opTests["idea_issues.update"], "TestRES382")
+	assertContainsTest(t, opTests["idea_issues.refresh"], "TestRES383")
+	assertContainsTest(t, opTests["idea_issues.refresh"], "TestRES384")
+	assertContainsTest(t, opTests["idea_issues.status_event"], "TestRES385")
+	assertContainsTest(t, opTests["idea_issues.status_event"], "TestRES386")
+	assertContainsTest(t, opTests["idea_issues.unlink"], "TestRES387")
+	assertContainsTest(t, opTests["idea_issues.unlink"], "TestRES388")
 }
 
 func TestEvaluateTestsFindsExtraOperationsInSubtests(t *testing.T) {
@@ -1756,6 +1889,34 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 			wantText: []string{"missing case", "RES-379", "TestRES379"},
 		},
 		{
+			name: "missing idea issue update case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool { return e.Test != "TestRES381" })
+			},
+			wantText: []string{"missing case", "RES-381", "TestRES381"},
+		},
+		{
+			name: "missing idea issue refresh case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool { return e.Test != "TestRES383" })
+			},
+			wantText: []string{"missing case", "RES-383", "TestRES383"},
+		},
+		{
+			name: "missing idea issue status event case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool { return e.Test != "TestRES385" })
+			},
+			wantText: []string{"missing case", "RES-385", "TestRES385"},
+		},
+		{
+			name: "missing idea issue unlink case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool { return e.Test != "TestRES387" })
+			},
+			wantText: []string{"missing case", "RES-387", "TestRES387"},
+		},
+		{
 			name: "unknown case CORE-133",
 			mutate: func(events []goTestEvent) []goTestEvent {
 				return append(events, passingTest("TestCORE133"))
@@ -1763,11 +1924,11 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 			wantText: []string{"unknown case", "TestCORE133"},
 		},
 		{
-			name: "unknown case RES-381",
+			name: "unknown case RES-389",
 			mutate: func(events []goTestEvent) []goTestEvent {
-				return append(events, passingTest("TestRES381"))
+				return append(events, passingTest("TestRES389"))
 			},
-			wantText: []string{"unknown case", "TestRES381"},
+			wantText: []string{"unknown case", "TestRES389"},
 		},
 		{
 			name: "unknown case RES-999",
@@ -2060,6 +2221,54 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 			wantText: []string{"skipped", "TestRES380", "missing case", "RES-380"},
 		},
 		{
+			name: "skipped idea issue update case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				for i := range events {
+					if events[i].Test == "TestRES382" && events[i].Action == "pass" {
+						events[i].Action = "skip"
+					}
+				}
+				return events
+			},
+			wantText: []string{"skipped", "TestRES382", "missing case", "RES-382"},
+		},
+		{
+			name: "skipped idea issue refresh case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				for i := range events {
+					if events[i].Test == "TestRES384" && events[i].Action == "pass" {
+						events[i].Action = "skip"
+					}
+				}
+				return events
+			},
+			wantText: []string{"skipped", "TestRES384", "missing case", "RES-384"},
+		},
+		{
+			name: "skipped idea issue status event case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				for i := range events {
+					if events[i].Test == "TestRES386" && events[i].Action == "pass" {
+						events[i].Action = "skip"
+					}
+				}
+				return events
+			},
+			wantText: []string{"skipped", "TestRES386", "missing case", "RES-386"},
+		},
+		{
+			name: "skipped idea issue unlink case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				for i := range events {
+					if events[i].Test == "TestRES388" && events[i].Action == "pass" {
+						events[i].Action = "skip"
+					}
+				}
+				return events
+			},
+			wantText: []string{"skipped", "TestRES388", "missing case", "RES-388"},
+		},
+		{
 			name: "skipped subtest",
 			mutate: func(events []goTestEvent) []goTestEvent {
 				return append(events,
@@ -2324,6 +2533,42 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 			},
 			wantText: []string{"uncovered operation", "idea_issues.create", "missing case", "RES-379", "RES-380"},
 		},
+		{
+			name: "unexecuted idea issue update mapping",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool {
+					return e.Test != "TestRES381" && e.Test != "TestRES382"
+				})
+			},
+			wantText: []string{"uncovered operation", "idea_issues.update", "missing case", "RES-381", "RES-382"},
+		},
+		{
+			name: "unexecuted idea issue refresh mapping",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool {
+					return e.Test != "TestRES383" && e.Test != "TestRES384"
+				})
+			},
+			wantText: []string{"uncovered operation", "idea_issues.refresh", "missing case", "RES-383", "RES-384"},
+		},
+		{
+			name: "unexecuted idea issue status event mapping",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool {
+					return e.Test != "TestRES385" && e.Test != "TestRES386"
+				})
+			},
+			wantText: []string{"uncovered operation", "idea_issues.status_event", "missing case", "RES-385", "RES-386"},
+		},
+		{
+			name: "unexecuted idea issue unlink mapping",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool {
+					return e.Test != "TestRES387" && e.Test != "TestRES388"
+				})
+			},
+			wantText: []string{"uncovered operation", "idea_issues.unlink", "missing case", "RES-387", "RES-388"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2395,11 +2640,15 @@ func TestFormatReportShowsMappingAndApprovedDivergence(t *testing.T) {
 		"idea_issues.list | go=gist.Client.IdeaIssues.List | tests=TestRES375",
 		"idea_issues.search | go=gist.Client.IdeaIssues.Search | tests=TestRES377",
 		"idea_issues.create | go=gist.Client.IdeaIssues.Create | tests=TestRES379",
+		"idea_issues.update | go=gist.Client.IdeaIssues.Update | tests=TestRES381",
+		"idea_issues.refresh | go=gist.Client.IdeaIssues.Refresh | tests=TestRES383",
+		"idea_issues.status_event | go=gist.Client.IdeaIssues.StatusEvent | tests=TestRES385",
+		"idea_issues.unlink | go=gist.Client.IdeaIssues.Unlink | tests=TestRES387",
 		"company_notes.delete | go=gist.Client.CompanyNotes.Delete | tests=TestCompanyNotesFind",
 		"CORE-038",
 		"approved divergence",
 		"APIError",
-		"SUMMARY: operations=165/165; cases=512/512; approved_divergences=1",
+		"SUMMARY: operations=169/169; cases=520/520; approved_divergences=1",
 		"PARITY OK",
 	} {
 		if !strings.Contains(report, want) {
@@ -2500,7 +2749,7 @@ func TestEndToEndFixtureModuleRunsRealGoTest(t *testing.T) {
 	report := stdout.String()
 	for _, want := range []string{
 		"PARITY OK",
-		"SUMMARY: operations=165/165; cases=512/512; approved_divergences=1",
+		"SUMMARY: operations=169/169; cases=520/520; approved_divergences=1",
 		"client.token_info | go=gist.Client.TokenInfo |",
 		"ecommerce.stores.list | go=gist.Client.Ecommerce.Stores.List | tests=TestRES148",
 		"article_redirects.list | go=gist.Client.ArticleRedirects.List | tests=TestRES311",
@@ -2527,6 +2776,10 @@ func TestEndToEndFixtureModuleRunsRealGoTest(t *testing.T) {
 		"idea_issues.list | go=gist.Client.IdeaIssues.List | tests=TestRES375",
 		"idea_issues.search | go=gist.Client.IdeaIssues.Search | tests=TestRES377",
 		"idea_issues.create | go=gist.Client.IdeaIssues.Create | tests=TestRES379",
+		"idea_issues.update | go=gist.Client.IdeaIssues.Update | tests=TestRES381",
+		"idea_issues.refresh | go=gist.Client.IdeaIssues.Refresh | tests=TestRES383",
+		"idea_issues.status_event | go=gist.Client.IdeaIssues.StatusEvent | tests=TestRES385",
+		"idea_issues.unlink | go=gist.Client.IdeaIssues.Unlink | tests=TestRES387",
 		"CORE-038",
 		"approved divergence",
 	} {

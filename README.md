@@ -2,7 +2,7 @@
 
 A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 165 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 169 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -149,7 +149,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `teams`, `teammates` | Yes |
 | `ticket_types`, `ticket_states`, `tickets` (reads including `Tickets.Messages` with `read_tickets`; writes including `Tickets.AddNote`, `Tickets.Assign`, `Tickets.ChangeStatus`, `Tickets.Link`, `Tickets.Unlink`, `Tickets.Share` and `Tickets.Delete` with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
 | `ideas` (`Ideas.List` and `Ideas.Find` need `read_ideas`; `Ideas.Create` and `Ideas.Update` need `write_ideas`; `Ideas.StatusPreview` and `Ideas.ChangeStatus` need `publish_feedback`; read-only keys can list and find only) | Yes |
-| `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create` needs `write_ideas`; read-only keys can list and search) | Yes |
+| `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create`, `IdeaIssues.Refresh` and `IdeaIssues.Unlink` need `write_ideas`, with `publish_feedback` also required for `Refresh`, `StatusEvent` and `Unlink` when the link controls sync; `IdeaIssues.Update` needs `publish_feedback`; `IdeaIssues.StatusEvent` requires a token from the linked provider application's Gist OAuth grant with `write_ideas`; read-only keys can list and search) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -939,9 +939,31 @@ must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
 	Provider: "app-27", Title: "Export reports", RequestID: "app-1", Confirm: ptr(true),
 	ProviderRevision: "provider-revision",
 }))
+
+// Toggle sync on linked issue 7. Confirm and Sync are explicit caller values;
+// false is preserved and the SDK never toggles sync or adds confirmation.
+must(client.IdeaIssues.Update(ctx, 42, 7, gist.IdeaIssueParams{
+	Sync: ptr(false), Confirm: ptr(true),
+}))
+
+// Re-read issue 7 from its provider. Refresh takes no attributes and sends no body.
+must(client.IdeaIssues.Refresh(ctx, 42, 7))
+
+// Submit a caller-owned status event through a client with the linked provider
+// application's Gist OAuth grant. Reuse the same delivery_id, timestamp,
+// external_id and state_type on any explicit retry; the SDK never generates them.
+must(client.IdeaIssues.StatusEvent(ctx, 42, 7, gist.IdeaIssueParams{
+	DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
+	Timestamp:  1800000000,
+	ExternalID: "ext-7",
+	StateType:  "completed",
+}))
+
+// Unlink issue 7. Confirmation goes in the DELETE JSON body, never the query.
+must(client.IdeaIssues.Unlink(ctx, 42, 7, gist.IdeaIssueParams{Confirm: ptr(true)}))
 ```
 
-`IdeaIssues.List` sends `GET /ideas/:idea_id/issues` and `IdeaIssues.Search` sends `POST /ideas/:idea_id/issues/search`; both require OAuth `read_ideas` or a workspace API key, and read-only API keys can list and search. `IdeaIssues.Create` sends `POST /ideas/:idea_id/issues` to link an existing issue or create a new one and requires OAuth `write_ideas` or a full workspace API key (read-only keys get HTTP 403 `*gist.PermissionError`). All three validate `idea_id` locally before any request and return the complete response body as a `map[string]any` validated by the `issues` marker without unwrapping or paging: `issues`, `providers`, `github_destination`, `jira_destination` and unknown keys are preserved. There is no `Page` or `NextPage`. `IdeaIssueSearchParams` carries `Provider` (external `app-N`), `Query` and `Extra`; `IdeaIssueParams` carries `Provider` (the server defaults to `linear`), `ProjectsDeveloperAppID`, `Identifier`, `Title`, `RequestID`, `Confirm` (`*bool`, so explicit false is sent), `Destination`, `GitHubRevision`, `Repository`, `RepositoryID`, `Visibility`, `JiraRevision`, `Fields`, `ProviderRevision` and `Extra`, which passes other keys through literally. Caller inputs are never generated or inferred: creating an issue requires the caller's `request_id` and `confirm: true`; Jira and external links require `confirm: true` and their current revision; GitHub creation uses the exact `repository`, `repository_id` and `visibility` strings returned in `github_destination`; Jira creation requires `jira_revision` and maps `fields` to scalar string or number values. Stale revisions, changed destinations or connections and reused request IDs with a different payload return plain `*gist.APIError` with status 409 and code `not_valid`; missing permission returns HTTP 403 `*gist.PermissionError`, a hidden workspace or unregistered provider returns HTTP 404 `*gist.NotFoundError`, validation returns HTTP 422 `*gist.UnprocessableEntityError` (and HTTP 200 error bodies missing the `issues` marker raise it with status 200), and provider outages return HTTP 503 `*gist.ServerError`. The list GET follows the normal GET retry rules; the search POST and create POST are never retried after an uncertain delivery, read timeout, reset or 5xx, while 429 responses remain retryable.
+`IdeaIssues.List` sends `GET /ideas/:idea_id/issues` and `IdeaIssues.Search` sends `POST /ideas/:idea_id/issues/search`; both require OAuth `read_ideas` or a workspace API key, and read-only API keys can list and search. `IdeaIssues.Create` sends `POST /ideas/:idea_id/issues` to link an existing issue or create a new one and requires OAuth `write_ideas` or a full workspace API key (read-only keys get HTTP 403 `*gist.PermissionError`). `IdeaIssues.Update` sends `PATCH /ideas/:idea_id/issues/:issue_id` with `Sync` and `Confirm` and requires OAuth `publish_feedback` or a full workspace API key. `IdeaIssues.Refresh` sends bodyless `POST /ideas/:idea_id/issues/:issue_id/refresh`, requiring `write_ideas` (plus `publish_feedback` when the link controls sync), and surfaces provider HTTP 503 after exactly one attempt. `IdeaIssues.StatusEvent` sends `POST /ideas/:idea_id/issues/:issue_id/status` with the caller-owned `delivery_id`, `timestamp` (Unix seconds), `external_id` and `state_type`, returning the complete accepted object; it requires a token from the linked provider application's Gist OAuth grant with `write_ideas`, so workspace API keys and other OAuth applications get HTTP 403 `*gist.PermissionError`. `IdeaIssues.Unlink` sends `DELETE /ideas/:idea_id/issues/:issue_id` with `confirm` in the JSON body (never the query string), requiring `write_ideas` (plus `publish_feedback` when the link controls sync). All seven validate `idea_id` locally before any request, and the four issue-specific calls then validate `issue_id`. The six list-shaped methods return the complete response body as a `map[string]any` validated by the `issues` marker without unwrapping or paging: `issues`, `providers`, `github_destination`, `jira_destination` and unknown keys are preserved; `StatusEvent` validates the `accepted` marker and preserves the whole accepted body. There is no `Page` or `NextPage`. `IdeaIssueSearchParams` carries `Provider` (external `app-N`), `Query` and `Extra`; `IdeaIssueParams` carries `Provider` (the server defaults to `linear`), `ProjectsDeveloperAppID`, `Identifier`, `Title`, `RequestID`, `Confirm` (`*bool`, so explicit false is sent), `Sync` (`*bool`, so explicit false is sent), `Destination`, `GitHubRevision`, `Repository`, `RepositoryID`, `Visibility`, `JiraRevision`, `Fields`, `ProviderRevision`, `DeliveryID`, `Timestamp`, `ExternalID`, `StateType` and `Extra`, which passes other keys through literally. Caller inputs are never generated, inferred or validated as business rules: creating an issue requires the caller's `request_id` and `confirm: true`; Jira and external links require `confirm: true` and their current revision; GitHub creation uses the exact `repository`, `repository_id` and `visibility` strings returned in `github_destination`; Jira creation requires `jira_revision` and maps `fields` to scalar string or number values; update never toggles sync or adds confirmation; unlink never infers confirmation; and status events never generate delivery IDs or timestamps. Stale revisions, changed destinations or connections and reused request IDs with a different payload return plain `*gist.APIError` with status 409 and code `not_valid`; missing permission returns HTTP 403 `*gist.PermissionError`, a hidden workspace or unregistered provider returns HTTP 404 `*gist.NotFoundError`, validation returns HTTP 422 `*gist.UnprocessableEntityError` (and HTTP 200 error bodies missing the `issues` or `accepted` marker raise it with status 200), and provider outages return HTTP 503 `*gist.ServerError`. The list GET follows the normal GET retry rules; writes, `Search`, `Refresh` and `StatusEvent` are never retried after an uncertain delivery, read timeout, reset or 5xx, while 429 responses remain retryable with identical request bytes.
 
 ## Assets
 
@@ -1236,7 +1258,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (165 operations and 512 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (169 operations and 520 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

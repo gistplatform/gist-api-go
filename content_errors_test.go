@@ -34,6 +34,16 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 			return err
 		}},
 		{"collections.delete", func() error { _, err := client.Collections.Delete(ctx, "getting-started"); return err }},
+		{"collections.contents", func() error { _, err := client.Collections.Contents(ctx, "42"); return err }},
+		{"collections.update_contents", func() error {
+			_, err := client.Collections.UpdateContents(ctx, "42", gist.CollectionContentsParams{Order: []any{"article_7"}})
+			return err
+		}},
+		{"help_center.contents", func() error { _, err := client.HelpCenter.Contents(ctx); return err }},
+		{"help_center.update_contents", func() error {
+			_, err := client.HelpCenter.UpdateContents(ctx, gist.HelpCenterContentsParams{Order: []any{"collection_42"}})
+			return err
+		}},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

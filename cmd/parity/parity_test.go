@@ -16,11 +16,11 @@ func TestDefaultInventoryIsCompleteAndValid(t *testing.T) {
 	if err := validateInventory(inv); err != nil {
 		t.Fatalf("default inventory invalid: %v", err)
 	}
-	if len(inv.Operations) != 135 {
-		t.Fatalf("operations = %d, want 135", len(inv.Operations))
+	if len(inv.Operations) != 139 {
+		t.Fatalf("operations = %d, want 139", len(inv.Operations))
 	}
-	if len(inv.Cases) != 452 {
-		t.Fatalf("cases = %d, want 452", len(inv.Cases))
+	if len(inv.Cases) != 460 {
+		t.Fatalf("cases = %d, want 460", len(inv.Cases))
 	}
 	ops := map[string]bool{}
 	for _, op := range inv.Operations {
@@ -29,15 +29,15 @@ func TestDefaultInventoryIsCompleteAndValid(t *testing.T) {
 		}
 		ops[op] = true
 	}
-	wantCases := make([]string, 0, 452)
+	wantCases := make([]string, 0, 460)
 	for i := 1; i <= 132; i++ {
 		wantCases = append(wantCases, fmt.Sprintf("CORE-%03d", i))
 	}
-	for i := 1; i <= 320; i++ {
+	for i := 1; i <= 328; i++ {
 		wantCases = append(wantCases, fmt.Sprintf("RES-%03d", i))
 	}
 	if strings.Join(inv.Cases, ",") != strings.Join(wantCases, ",") {
-		t.Fatalf("case inventory does not match CORE-001..132 + RES-001..320")
+		t.Fatalf("case inventory does not match CORE-001..132 + RES-001..328")
 	}
 	for op, cases := range inv.OperationCases {
 		if !ops[op] {
@@ -60,6 +60,17 @@ func TestDefaultInventoryIsCompleteAndValid(t *testing.T) {
 		"article_redirects.delete": "RES-319,RES-320",
 	}
 	for op, want := range wantRedirectMappings {
+		if got := strings.Join(inv.OperationCases[op], ","); got != want {
+			t.Fatalf("operationCases[%s] = %q, want %q", op, got, want)
+		}
+	}
+	wantContentsMappings := map[string]string{
+		"collections.contents":        "RES-321,RES-322",
+		"collections.update_contents": "RES-323,RES-324",
+		"help_center.contents":        "RES-325,RES-326",
+		"help_center.update_contents": "RES-327,RES-328",
+	}
+	for op, want := range wantContentsMappings {
 		if got := strings.Join(inv.OperationCases[op], ","); got != want {
 			t.Fatalf("operationCases[%s] = %q, want %q", op, got, want)
 		}
@@ -125,7 +136,7 @@ func TestValidateInventoryRejectsBadShapes(t *testing.T) {
 			mutate: func(inv *parityInventory) {
 				inv.Operations = inv.Operations[:len(inv.Operations)-1]
 			},
-			want: "135",
+			want: "139",
 		},
 		{
 			name: "missing new case",
@@ -133,6 +144,13 @@ func TestValidateInventoryRejectsBadShapes(t *testing.T) {
 				inv.Cases = removeString(inv.Cases, "RES-311")
 			},
 			want: "RES-311",
+		},
+		{
+			name: "missing content case",
+			mutate: func(inv *parityInventory) {
+				inv.Cases = removeString(inv.Cases, "RES-321")
+			},
+			want: "RES-321",
 		},
 		{
 			name:   "extra case",
@@ -143,6 +161,13 @@ func TestValidateInventoryRejectsBadShapes(t *testing.T) {
 			name: "stale mapped case",
 			mutate: func(inv *parityInventory) {
 				inv.OperationCases["article_redirects.list"] = []string{"RES-999"}
+			},
+			want: "unknown case",
+		},
+		{
+			name: "stale contents mapped case",
+			mutate: func(inv *parityInventory) {
+				inv.OperationCases["collections.contents"] = []string{"RES-999"}
 			},
 			want: "unknown case",
 		},
@@ -218,6 +243,10 @@ func TestOperationSelectorUsesGoPascalCaseNames(t *testing.T) {
 		{"ecommerce.categories.update", "Ecommerce.Categories.Update"},
 		{"article_redirects.list", "ArticleRedirects.List"},
 		{"article_redirects.delete", "ArticleRedirects.Delete"},
+		{"collections.contents", "Collections.Contents"},
+		{"collections.update_contents", "Collections.UpdateContents"},
+		{"help_center.contents", "HelpCenter.Contents"},
+		{"help_center.update_contents", "HelpCenter.UpdateContents"},
 		// Case and acronym rules for drift additions.
 		{"client.api_url", "APIURL"},
 		{"ecommerce.orders.find_by_id", "Ecommerce.Orders.FindByID"},
@@ -269,6 +298,10 @@ func TestAllInventoryOperationsMapToDistinctSelectors(t *testing.T) {
 		"ArticleRedirects.List",
 		"ArticleRedirects.Update",
 		"ArticleRedirects.Delete",
+		"Collections.Contents",
+		"Collections.UpdateContents",
+		"HelpCenter.Contents",
+		"HelpCenter.UpdateContents",
 	} {
 		if _, ok := seen[key]; !ok {
 			t.Errorf("expected selector %q in mapped inventory", key)
@@ -285,6 +318,9 @@ func TestCaseTestNames(t *testing.T) {
 	}
 	if got := caseTestName("RES-320"); got != "TestRES320" {
 		t.Fatalf("caseTestName(RES-320) = %q", got)
+	}
+	if got := caseTestName("RES-328"); got != "TestRES328" {
+		t.Fatalf("caseTestName(RES-328) = %q", got)
 	}
 }
 
@@ -371,6 +407,12 @@ func TestCompareContractRejectsDrift(t *testing.T) {
 			wantText: "article_redirects.delete",
 		},
 		{
+			name:     "missing contents operation",
+			ops:      removeString(inv.Operations, "help_center.update_contents"),
+			cases:    inv.Cases,
+			wantText: "help_center.update_contents",
+		},
+		{
 			name:     "missing case",
 			ops:      inv.Operations,
 			cases:    removeString(inv.Cases, "RES-310"),
@@ -381,6 +423,12 @@ func TestCompareContractRejectsDrift(t *testing.T) {
 			ops:      inv.Operations,
 			cases:    removeString(inv.Cases, "RES-320"),
 			wantText: "RES-320",
+		},
+		{
+			name:     "missing content case",
+			ops:      inv.Operations,
+			cases:    removeString(inv.Cases, "RES-328"),
+			wantText: "RES-328",
 		},
 		{
 			name:     "extra case",
@@ -697,11 +745,11 @@ func TestEvaluateTestsCoversAllOperationsAndCases(t *testing.T) {
 	if len(summary.Failed) != 0 || len(summary.Skipped) != 0 {
 		t.Fatalf("unexpected failures/skips: %+v", summary)
 	}
-	if !summary.TopPassed["TestCORE001"] || !summary.TopPassed["TestRES310"] || !summary.TopPassed["TestRES320"] {
+	if !summary.TopPassed["TestCORE001"] || !summary.TopPassed["TestRES310"] || !summary.TopPassed["TestRES320"] || !summary.TopPassed["TestRES328"] {
 		t.Fatalf("required tests not recorded as passing")
 	}
-	if len(opTests) != 135 {
-		t.Fatalf("operation coverage = %d, want 135", len(opTests))
+	if len(opTests) != 139 {
+		t.Fatalf("operation coverage = %d, want 139", len(opTests))
 	}
 	for _, op := range inv.Operations {
 		if len(opTests[op]) == 0 {
@@ -725,6 +773,14 @@ func TestEvaluateTestsCoversAllOperationsAndCases(t *testing.T) {
 	assertContainsTest(t, opTests["article_redirects.update"], "TestRES318")
 	assertContainsTest(t, opTests["article_redirects.delete"], "TestRES319")
 	assertContainsTest(t, opTests["article_redirects.delete"], "TestRES320")
+	assertContainsTest(t, opTests["collections.contents"], "TestRES321")
+	assertContainsTest(t, opTests["collections.contents"], "TestRES322")
+	assertContainsTest(t, opTests["collections.update_contents"], "TestRES323")
+	assertContainsTest(t, opTests["collections.update_contents"], "TestRES324")
+	assertContainsTest(t, opTests["help_center.contents"], "TestRES325")
+	assertContainsTest(t, opTests["help_center.contents"], "TestRES326")
+	assertContainsTest(t, opTests["help_center.update_contents"], "TestRES327")
+	assertContainsTest(t, opTests["help_center.update_contents"], "TestRES328")
 }
 
 func TestEvaluateTestsFindsExtraOperationsInSubtests(t *testing.T) {
@@ -771,6 +827,13 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 			wantText: []string{"missing case", "RES-311", "TestRES311"},
 		},
 		{
+			name: "missing contents case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool { return e.Test != "TestRES327" })
+			},
+			wantText: []string{"missing case", "RES-327", "TestRES327"},
+		},
+		{
 			name: "unknown case CORE-133",
 			mutate: func(events []goTestEvent) []goTestEvent {
 				return append(events, passingTest("TestCORE133"))
@@ -778,11 +841,11 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 			wantText: []string{"unknown case", "TestCORE133"},
 		},
 		{
-			name: "unknown case RES-321",
+			name: "unknown case RES-329",
 			mutate: func(events []goTestEvent) []goTestEvent {
-				return append(events, passingTest("TestRES321"))
+				return append(events, passingTest("TestRES329"))
 			},
-			wantText: []string{"unknown case", "TestRES321"},
+			wantText: []string{"unknown case", "TestRES329"},
 		},
 		{
 			name: "unknown case RES-999",
@@ -821,6 +884,18 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 				return events
 			},
 			wantText: []string{"skipped", "TestRES320", "missing case", "RES-320"},
+		},
+		{
+			name: "skipped contents case",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				for i := range events {
+					if events[i].Test == "TestRES328" && events[i].Action == "pass" {
+						events[i].Action = "skip"
+					}
+				}
+				return events
+			},
+			wantText: []string{"skipped", "TestRES328", "missing case", "RES-328"},
 		},
 		{
 			name: "skipped subtest",
@@ -880,6 +955,15 @@ func TestEvaluateTestsRejectsGapsAndFailures(t *testing.T) {
 			},
 			wantText: []string{"uncovered operation", "article_redirects.delete", "missing case", "RES-319", "RES-320"},
 		},
+		{
+			name: "unexecuted contents mapping",
+			mutate: func(events []goTestEvent) []goTestEvent {
+				return filterEvents(events, func(e goTestEvent) bool {
+					return e.Test != "TestRES327" && e.Test != "TestRES328"
+				})
+			},
+			wantText: []string{"uncovered operation", "help_center.update_contents", "missing case", "RES-327", "RES-328"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -927,11 +1011,13 @@ func TestFormatReportShowsMappingAndApprovedDivergence(t *testing.T) {
 		"contacts.find_by | go=gist.Client.Contacts.FindBy | tests=TestRES074",
 		"ecommerce.stores.list | go=gist.Client.Ecommerce.Stores.List | tests=TestRES148",
 		"article_redirects.list | go=gist.Client.ArticleRedirects.List | tests=TestRES311",
+		"collections.contents | go=gist.Client.Collections.Contents | tests=TestRES321",
+		"help_center.update_contents | go=gist.Client.HelpCenter.UpdateContents | tests=TestRES327",
 		"company_notes.delete | go=gist.Client.CompanyNotes.Delete | tests=TestCompanyNotesFind",
 		"CORE-038",
 		"approved divergence",
 		"APIError",
-		"SUMMARY: operations=135/135; cases=452/452; approved_divergences=1",
+		"SUMMARY: operations=139/139; cases=460/460; approved_divergences=1",
 		"PARITY OK",
 	} {
 		if !strings.Contains(report, want) {
@@ -1032,10 +1118,11 @@ func TestEndToEndFixtureModuleRunsRealGoTest(t *testing.T) {
 	report := stdout.String()
 	for _, want := range []string{
 		"PARITY OK",
-		"SUMMARY: operations=135/135; cases=452/452; approved_divergences=1",
+		"SUMMARY: operations=139/139; cases=460/460; approved_divergences=1",
 		"client.token_info | go=gist.Client.TokenInfo |",
 		"ecommerce.stores.list | go=gist.Client.Ecommerce.Stores.List | tests=TestRES148",
 		"article_redirects.list | go=gist.Client.ArticleRedirects.List | tests=TestRES311",
+		"help_center.contents | go=gist.Client.HelpCenter.Contents | tests=TestRES325",
 		"CORE-038",
 		"approved divergence",
 	} {

@@ -41,3 +41,26 @@ func contentSetLineItems(values map[string]any, key string, value []map[string]a
 		values[key] = value
 	}
 }
+
+func contentsListQuery(language string, page, perPage int, extra Extra) map[string]any {
+	typed := make(map[string]any)
+	if language != "" {
+		typed["language"] = language
+	}
+	if page != 0 {
+		typed["page"] = page
+	}
+	if perPage != 0 {
+		typed["per_page"] = perPage
+	}
+	return mergeExtra(extra, typed, nil)
+}
+
+func contentsUpdateBody(extra Extra, order, move, remove []any, position *int) map[string]any {
+	typed := make(map[string]any)
+	contentSetAny(typed, "order", order)
+	contentSetAny(typed, "move", move)
+	contentSetAny(typed, "remove", remove)
+	contentSetInt(typed, "position", position)
+	return mergeExtra(extra, typed, nil)
+}

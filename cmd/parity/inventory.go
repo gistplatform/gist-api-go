@@ -8,9 +8,9 @@ import (
 )
 
 const (
-	operationCount = 156
+	operationCount = 162
 	coreCaseCount  = 132
-	resCaseCount   = 362
+	resCaseCount   = 374
 	caseCount      = coreCaseCount + resCaseCount
 )
 
@@ -186,6 +186,12 @@ var operationNames = []string{
 	"tickets.unlink",
 	"tickets.share",
 	"tickets.delete",
+	"ideas.list",
+	"ideas.find",
+	"ideas.create",
+	"ideas.update",
+	"ideas.status_preview",
+	"ideas.change_status",
 }
 
 // operationCaseData maps each covered operation to the contract case IDs whose
@@ -342,7 +348,13 @@ tickets.change_status|RES-353,RES-354
 tickets.link|RES-355,RES-356
 tickets.unlink|RES-357,RES-358
 tickets.share|RES-359,RES-360
-tickets.delete|RES-361,RES-362`
+tickets.delete|RES-361,RES-362
+ideas.list|RES-363,RES-364
+ideas.find|RES-365,RES-366
+ideas.create|RES-367,RES-368
+ideas.update|RES-369,RES-370
+ideas.status_preview|RES-371,RES-372
+ideas.change_status|RES-373,RES-374`
 
 type parityInventory struct {
 	Operations          []string

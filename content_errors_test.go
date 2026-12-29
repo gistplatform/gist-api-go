@@ -87,6 +87,24 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 		}},
 		{"tickets.share", func() error { _, err := client.Tickets.Share(ctx, 7); return err }},
 		{"tickets.delete", func() error { _, err := client.Tickets.Delete(ctx, 7); return err }},
+		{"ideas.list", func() error { _, err := client.Ideas.List(ctx); return err }},
+		{"ideas.find", func() error { _, err := client.Ideas.Find(ctx, 42); return err }},
+		{"ideas.create", func() error {
+			_, err := client.Ideas.Create(ctx, gist.IdeaParams{Title: "Roadmap"})
+			return err
+		}},
+		{"ideas.update", func() error {
+			_, err := client.Ideas.Update(ctx, 42, gist.IdeaParams{Title: "Roadmap"})
+			return err
+		}},
+		{"ideas.status_preview", func() error {
+			_, err := client.Ideas.StatusPreview(ctx, 42, gist.IdeaStatusParams{Status: "planned"})
+			return err
+		}},
+		{"ideas.change_status", func() error {
+			_, err := client.Ideas.ChangeStatus(ctx, 42, gist.IdeaStatusParams{Status: "planned", Review: "review"})
+			return err
+		}},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

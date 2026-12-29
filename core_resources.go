@@ -80,6 +80,9 @@ type TicketStates struct{ coreResource }
 // Tickets is the tickets resource.
 type Tickets struct{ coreResource }
 
+// Ideas is the ideas resource.
+type Ideas struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

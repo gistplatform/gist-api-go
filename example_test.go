@@ -659,6 +659,205 @@ func ExampleTickets_Delete() {
 	// Output: 10 Deleted
 }
 
+func ExampleIdeas_List() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/ideas" ||
+			r.URL.Query().Get("q") != "export report" || r.URL.Query().Get("status") != "open" ||
+			r.URL.Query().Get("page") != "1" || r.URL.Query().Get("per_page") != "20" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ideas":[{"id":42,"title":"Export reports as CSV","status":"open"}],"total_count":1,"pages":{}}`)
+	})
+	defer closeServer()
+
+	page, err := client.Ideas.List(context.Background(), gist.IdeaListParams{
+		Q:       "export report",
+		Status:  "open",
+		Page:    1,
+		PerPage: 20,
+	})
+	if err != nil {
+		panic(err)
+	}
+	for _, idea := range page.Items {
+		fmt.Println(idea["id"], idea["status"])
+	}
+	// Output: 42 open
+}
+
+func ExampleIdeas_Find() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/ideas/42" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"idea":{"id":42,"title":"Export reports as CSV","status":"open"}}`)
+	})
+	defer closeServer()
+
+	// Use the idea ID, never the ID of the linked post.
+	idea, err := client.Ideas.Find(context.Background(), 42)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(idea["id"], idea["title"])
+	// Output: 42 Export reports as CSV
+}
+
+func ExampleIdeas_Create() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/ideas" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["title"] != "Export reports as CSV" || body["description"] != "Download the filtered report." {
+			http.Error(w, "unexpected create body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"idea":{"id":42,"title":"Export reports as CSV","status":"open"}}`)
+	})
+	defer closeServer()
+
+	description := "Download the filtered report."
+	idea, err := client.Ideas.Create(context.Background(), gist.IdeaParams{
+		Title:       "Export reports as CSV",
+		Description: &description,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(idea["id"], idea["title"])
+	// Output: 42 Export reports as CSV
+}
+
+func ExampleIdeas_Update() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/ideas/42" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if value, hasDescription := body["description"]; hasDescription {
+			if value != nil {
+				http.Error(w, "expected explicit null description", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"idea":{"id":42,"description":null}}`)
+			return
+		}
+		if body["title"] != "Export filtered reports as CSV" {
+			http.Error(w, "unexpected update body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"idea":{"id":42,"title":"Export filtered reports as CSV","description":"Download the filtered report."}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	// Omitting description preserves it; Extra with a nil value clears it.
+	renamed, err := client.Ideas.Update(ctx, 42, gist.IdeaParams{Title: "Export filtered reports as CSV"})
+	if err != nil {
+		panic(err)
+	}
+	cleared, err := client.Ideas.Update(ctx, 42, gist.IdeaParams{Extra: gist.Extra{"description": nil}})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(renamed["description"], cleared["description"])
+	// Output: Download the filtered report. <nil>
+}
+
+func ExampleIdeas_StatusPreview() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/ideas/42/status_preview" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["status"] != "in_progress" || len(body) != 1 {
+			http.Error(w, "unexpected preview body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"preview":{"topic_id":42,"idea":"open","next_idea":"in_progress","post":"planned","next_post":"planned","state":"published","can_update_both":true,"review":"review-token-42"}}`)
+	})
+	defer closeServer()
+
+	// Preview only reads; it never changes the idea or linked post.
+	preview, err := client.Ideas.StatusPreview(context.Background(), 42, gist.IdeaStatusParams{Status: "in_progress"})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(preview["topic_id"], preview["next_idea"], preview["review"])
+	// Output: 42 in_progress review-token-42
+}
+
+func ExampleIdeas_ChangeStatus() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/ideas/42/status_preview":
+			if body["status"] != "in_progress" || len(body) != 1 {
+				http.Error(w, "unexpected preview body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"preview":{"topic_id":42,"idea":"open","next_idea":"in_progress","post":"planned","next_post":"planned","state":"published","can_update_both":true,"review":"review-token-42"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/ideas/42/change_status":
+			if body["status"] != "in_progress" || body["review"] != "review-token-42" || len(body) != 2 {
+				http.Error(w, "unexpected change_status body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"idea":{"id":42,"status":"in_progress"}}`)
+		default:
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+		}
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	preview, err := client.Ideas.StatusPreview(ctx, 42, gist.IdeaStatusParams{Status: "in_progress"})
+	if err != nil {
+		panic(err)
+	}
+	review, ok := preview["review"].(string)
+	if !ok || review == "" {
+		panic("preview did not return a review")
+	}
+	// A person or policy reviews the preview, including review, next_idea and
+	// post, before your application approves the change.
+	callerApproved := func(preview map[string]any) bool {
+		return preview["review"] == review && preview["next_idea"] == "in_progress"
+	}
+	if callerApproved(preview) {
+		changed, err := client.Ideas.ChangeStatus(ctx, 42, gist.IdeaStatusParams{
+			Status: "in_progress",
+			Review: review,
+		})
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(changed["id"], changed["status"])
+	}
+	// Output: 42 in_progress
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

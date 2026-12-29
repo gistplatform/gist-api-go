@@ -1307,6 +1307,50 @@ func ExampleInsights_Extraction() {
 	// Output: completed 1
 }
 
+func ExampleNewsItems_ShippingPreview() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/news_centers/3/news_items/shipping_preview" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		ideas, ok := body["idea_ids"].([]any)
+		shipPosts, hasShipPosts := body["ship_posts_on_publish"]
+		if !ok || len(body) != 2 || len(ideas) != 2 || ideas[0] != json.Number("42") || ideas[1] != json.Number("57") ||
+			!hasShipPosts || shipPosts != false {
+			http.Error(w, "unexpected shipping preview body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"preview":{"review":"shipping-review-token-3","changes":[{"topic_id":42,"idea":"open","next_idea":"shipped","post":"planned","next_post":"planned","state":"published","live_title":"Export reports","can_update_both":true,"notification":"followers","stops_release":false,"shared_release":false},{"topic_id":57,"idea":"planned","next_idea":"shipped","post":null,"next_post":null,"state":null,"live_title":null,"can_update_both":false,"notification":"none","stops_release":false,"shared_release":false}],"server_extra":"kept"}}`)
+	})
+	defer closeServer()
+
+	// Preview only inspects effects; nothing is published. Never log the
+	// returned review token or send it as shipping_review.
+	shipPostsOnPublish := false
+	preview, err := client.NewsItems.ShippingPreview(context.Background(), 3, gist.NewsItemShippingPreviewParams{
+		IdeaIDs:            []any{42, 57},
+		ShipPostsOnPublish: &shipPostsOnPublish,
+	})
+	if err != nil {
+		panic(err)
+	}
+	changes, _ := preview["changes"].([]any)
+	for _, change := range changes {
+		item, _ := change.(map[string]any)
+		fmt.Println(item["topic_id"], item["idea"], item["next_idea"], item["post"], item["next_post"], item["state"])
+	}
+	// Output:
+	// 42 open shipped planned planned published
+	// 57 planned shipped <nil> <nil> <nil>
+}
+
 func ExampleBoards_List() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/boards" {

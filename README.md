@@ -2,7 +2,7 @@
 
 A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, boards, roadmap, posts, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 188 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 189 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -1240,9 +1240,24 @@ must(client.NewsItems.Update(ctx, 1, 4, gist.NewsItemParams{
 	Translations: map[string]any{"en": map[string]any{"title": "Updated reports"}},
 }))
 must(client.NewsItems.Delete(ctx, 1, 4))
+
+// Preview shipping ordered ideas in a news center without publishing
+shipPostsOnPublish := false
+preview := must(client.NewsItems.ShippingPreview(ctx, 3, gist.NewsItemShippingPreviewParams{
+	IdeaIDs:            []any{42, 57},
+	ShipPostsOnPublish: &shipPostsOnPublish,
+}))
+if changes, ok := preview["changes"].([]any); ok {
+	for _, change := range changes {
+		item, _ := change.(map[string]any)
+		fmt.Println("inspect the preview changes, never log the review:", item["topic_id"], item["idea"], item["next_idea"], item["post"], item["next_post"], item["state"])
+	}
+}
 ```
 
 `NewsItemParams` uses pointers for optional string and boolean fields (`Status`, `CoverImageURL`, `IsPinned`, `SendAsPost`, `ReactionsEnabled`, `DeliverSilently`) so `ptr(false)` or `ptr("")` is sent explicitly, and `any` fields for timestamps (`ScheduledAt`, `ExpirationAt`, `PublishedAt`). `Labels` is a string slice; a non-nil empty slice sends `[]` to clear labels. Use `Extra` for explicit JSON `null`. News centers are not paginated. News item statuses are server-validated (`draft`, `scheduled`, `live`, `paused`, `expired`); deletes return the whole `{"message": ...}` body. News operations are API key only.
+
+`news_items.shipping_preview` (`NewsItems.ShippingPreview`) sends `POST /news_centers/:news_center_id/news_items/shipping_preview` with `NewsItemShippingPreviewParams` (`IdeaIDs`, `ShipPostsOnPublish` and `Extra`) and returns the unwrapped `preview` map with `review`, ordered `changes` (`topic_id`, `idea`, `next_idea`, `post`, `next_post`, `state`, `live_title`, `can_update_both`, `notification`, `stops_release`, `shared_release`) and unknown server fields preserved. Only the news center slug ID is in the path; there is no news item ID. `IdeaIDs` is an ordered `[]any` passed through literally, so duplicates, counts and malformed values are left to the server and return HTTP 422 `*gist.UnprocessableEntityError` (`invalid_record`, `Invalid News shipping parameters`). `ShipPostsOnPublish` is a `*bool` so explicit `false` is sent and preserved while `nil` omits the field. `shipping_review` is rejected locally with `*gist.ArgumentError` (`shipping_review is not accepted`) before any I/O, including when supplied in `Extra`, without mutating caller inputs; it is never sent. Missing, blank, dot or dot-dot news center IDs are rejected locally and the slug is percent-encoded once; missing or foreign centers and hidden ideas return HTTP 404. Only a full workspace API key with publish access is accepted: OAuth tokens return HTTP 401 `*gist.AuthenticationError` and read-only keys return HTTP 403 `*gist.PermissionError` (`This API key is read only`). The call publishes and creates nothing, never chains a follow-up request, and retries only 429 and pre-connection failures, never after uncertain delivery, read timeout, reset or 5xx.
 
 ## Ecommerce
 
@@ -1497,7 +1512,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (188 operations and 558 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (189 operations and 560 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

@@ -172,6 +172,10 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 			return err
 		}},
 		{"news_items.delete", func() error { _, err := client.NewsItems.Delete(ctx, 7, 11); return err }},
+		{"news_items.shipping_preview", func() error {
+			_, err := client.NewsItems.ShippingPreview(ctx, 7, gist.NewsItemShippingPreviewParams{IdeaIDs: []any{42}})
+			return err
+		}},
 		{"ecommerce.stores.list", func() error { _, err := client.Ecommerce.Stores.List(ctx); return err }},
 		{"ecommerce.stores.find", func() error { _, err := client.Ecommerce.Stores.Find(ctx, 1); return err }},
 		{"ecommerce.stores.create", func() error {

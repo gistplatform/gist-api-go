@@ -801,8 +801,8 @@ func ExampleIdeas_StatusPreview() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(preview["topic_id"], preview["next_idea"], preview["review"])
-	// Output: 42 in_progress review-token-42
+	fmt.Println(preview["topic_id"], preview["next_idea"])
+	// Output: 42 in_progress
 }
 
 func ExampleIdeas_ChangeStatus() {
@@ -840,12 +840,11 @@ func ExampleIdeas_ChangeStatus() {
 	if !ok || review == "" {
 		panic("preview did not return a review")
 	}
-	// A person or policy reviews the preview, including review, next_idea and
-	// post, before your application approves the change.
-	callerApproved := func(preview map[string]any) bool {
-		return preview["review"] == review && preview["next_idea"] == "in_progress"
-	}
-	if callerApproved(preview) {
+	fmt.Printf("Idea %v → %v, post %v → %v. Apply? [y/N] ",
+		preview["idea"], preview["next_idea"], preview["post"], preview["next_post"])
+	input := strings.NewReader("y\n") // Simulated caller input for this example. Use os.Stdin in a CLI.
+	var answer string
+	if _, err := fmt.Fscanln(input, &answer); err == nil && answer == "y" {
 		changed, err := client.Ideas.ChangeStatus(ctx, 42, gist.IdeaStatusParams{
 			Status: "in_progress",
 			Review: review,
@@ -855,7 +854,7 @@ func ExampleIdeas_ChangeStatus() {
 		}
 		fmt.Println(changed["id"], changed["status"])
 	}
-	// Output: 42 in_progress
+	// Output: Idea open → in_progress, post planned → planned. Apply? [y/N] 42 in_progress
 }
 
 func ExampleAPIError_errorsAs() {

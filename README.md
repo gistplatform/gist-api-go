@@ -850,16 +850,17 @@ cleared := must(client.Ideas.Update(ctx, 42, gist.IdeaParams{
 	Extra: gist.Extra{"description": nil},
 }))
 
-// Preview only: inspect preview["review"], preview["next_idea"] and
-// preview["post"], then submit the review the caller explicitly approved.
+// Show the proposed changes and ask before submitting the review.
 updateBoth := false
 preview := must(client.Ideas.StatusPreview(ctx, 42, gist.IdeaStatusParams{
 	Status:     "in_progress",
 	UpdateBoth: &updateBoth,
 }))
 review, ok := preview["review"].(string)
-planApproved := ok && review != "" // replace with your real approval decision
-if planApproved {
+fmt.Printf("Idea %v → %v, post %v → %v, notification %v. Apply? [y/N] ",
+	preview["idea"], preview["next_idea"], preview["post"], preview["next_post"], preview["notification"])
+var answer string
+if _, err := fmt.Scanln(&answer); err == nil && answer == "y" && ok && review != "" {
 	changed := must(client.Ideas.ChangeStatus(ctx, 42, gist.IdeaStatusParams{
 		Status:     "in_progress",
 		UpdateBoth: &updateBoth,

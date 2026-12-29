@@ -1,8 +1,8 @@
 # gist-api-go
 
-A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, news, file uploads and ecommerce.
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 169 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 173 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -150,6 +150,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ticket_types`, `ticket_states`, `tickets` (reads including `Tickets.Messages` with `read_tickets`; writes including `Tickets.AddNote`, `Tickets.Assign`, `Tickets.ChangeStatus`, `Tickets.Link`, `Tickets.Unlink`, `Tickets.Share` and `Tickets.Delete` with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
 | `ideas` (`Ideas.List` and `Ideas.Find` need `read_ideas`; `Ideas.Create` and `Ideas.Update` need `write_ideas`; `Ideas.StatusPreview` and `Ideas.ChangeStatus` need `publish_feedback`; read-only keys can list and find only) | Yes |
 | `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create`, `IdeaIssues.Refresh` and `IdeaIssues.Unlink` need `write_ideas`, with `publish_feedback` also required for `Refresh`, `StatusEvent` and `Unlink` when the link controls sync; `IdeaIssues.Update` needs `publish_feedback`; `IdeaIssues.StatusEvent` requires a token from the linked provider application's Gist OAuth grant with `write_ideas`; read-only keys can list and search) | Yes |
+| `insights` (`Insights.List` and `Insights.Find` need `read_insights`; `Insights.Create` and `Insights.Update` need `write_insights`; read-only keys can list and find only) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -967,6 +968,80 @@ must(client.IdeaIssues.Unlink(ctx, 42, 7, gist.IdeaIssueParams{Confirm: ptr(true
 
 `IdeaIssues.List` sends `GET /ideas/:idea_id/issues` and `IdeaIssues.Search` sends `POST /ideas/:idea_id/issues/search`; both require OAuth `read_ideas` or a workspace API key, and read-only API keys can list and search. `IdeaIssues.Create` sends `POST /ideas/:idea_id/issues` to link an existing issue or create a new one and requires OAuth `write_ideas` or a full workspace API key (read-only keys get HTTP 403 `*gist.PermissionError`). `IdeaIssues.Update` sends `PATCH /ideas/:idea_id/issues/:issue_id` with `Sync` and `Confirm` and requires OAuth `publish_feedback` or a full workspace API key. `IdeaIssues.Refresh` sends bodyless `POST /ideas/:idea_id/issues/:issue_id/refresh`, requiring `write_ideas` (plus `publish_feedback` when the link controls sync), and surfaces provider HTTP 503 after exactly one attempt. `IdeaIssues.StatusEvent` sends `POST /ideas/:idea_id/issues/:issue_id/status` with the caller-owned `delivery_id`, `timestamp` (Unix seconds), `external_id` and `state_type`, returning the complete accepted object; it requires a token from the linked provider application's Gist OAuth grant with `write_ideas`, so workspace API keys and other OAuth applications get HTTP 403 `*gist.PermissionError`. `IdeaIssues.Unlink` sends `DELETE /ideas/:idea_id/issues/:issue_id` with `confirm` in the JSON body (never the query string), requiring `write_ideas` (plus `publish_feedback` when the link controls sync). All seven validate `idea_id` locally before any request, and the four issue-specific calls then validate `issue_id`. The six list-shaped methods return the complete response body as a `map[string]any` validated by the `issues` marker without unwrapping or paging: `issues`, `providers`, `github_destination`, `jira_destination` and unknown keys are preserved; `StatusEvent` validates the `accepted` marker and preserves the whole accepted body. There is no `Page` or `NextPage`. `IdeaIssueSearchParams` carries `Provider` (external `app-N`), `Query` and `Extra`; `IdeaIssueParams` carries `Provider` (the server defaults to `linear`), `ProjectsDeveloperAppID`, `Identifier`, `Title`, `RequestID`, `Confirm` (`*bool`, so explicit false is sent), `Sync` (`*bool`, so explicit false is sent), `Destination`, `GitHubRevision`, `Repository`, `RepositoryID`, `Visibility`, `JiraRevision`, `Fields`, `ProviderRevision`, `DeliveryID`, `Timestamp`, `ExternalID`, `StateType` and `Extra`, which passes other keys through literally. Caller inputs are never generated, inferred or validated as business rules: creating an issue requires the caller's `request_id` and `confirm: true`; Jira and external links require `confirm: true` and their current revision; GitHub creation uses the exact `repository`, `repository_id` and `visibility` strings returned in `github_destination`; Jira creation requires `jira_revision` and maps `fields` to scalar string or number values; update never toggles sync or adds confirmation; unlink never infers confirmation; and status events never generate delivery IDs or timestamps. Stale revisions, changed destinations or connections and reused request IDs with a different payload return plain `*gist.APIError` with status 409 and code `not_valid`; missing permission returns HTTP 403 `*gist.PermissionError`, a hidden workspace or unregistered provider returns HTTP 404 `*gist.NotFoundError`, validation returns HTTP 422 `*gist.UnprocessableEntityError` (and HTTP 200 error bodies missing the `issues` or `accepted` marker raise it with status 200), and provider outages return HTTP 503 `*gist.ServerError`. The list GET follows the normal GET retry rules; writes, `Search`, `Refresh` and `StatusEvent` are never retried after an uncertain delivery, read timeout, reset or 5xx, while 429 responses remain retryable with identical request bytes.
 
+## Insights
+
+```go
+// List insights with optional text, origin, source, kind, idea and date filters.
+page := must(client.Insights.List(ctx, gist.InsightListParams{
+	Q:          "Export report",
+	Origin:     "external",
+	SourceName: "Support call",
+	Kind:       "asked",
+	IdeaID:     7,
+	From:       "2026-01-01",
+	To:         "2026-02-01",
+	Page:       1,
+	PerPage:    20,
+}))
+for _, insight := range page.Items {
+	fmt.Println(insight["id"], insight["said_at"])
+}
+found := must(client.Insights.Find(ctx, 42))
+
+// Capture external evidence with the caller-owned request_id and explicit links.
+external := must(client.Insights.Create(ctx, gist.InsightParams{
+	Origin:     "external",
+	Kind:       "asked",
+	Quote:      "Export all results",
+	SaidAt:     "2026-12-01T09:00:00Z",
+	SourceName: ptr("Requests"),
+	SourceURL:  ptr("https://example.org/cases/12"),
+	ExternalID: ptr("case-12"),
+	IdeaID:     7,
+	ContactID:  9,
+	RequestID:  "case-12",
+}))
+
+// Capture a Gist quote with exact message offsets. QuoteStart and QuoteLength
+// are pointers so an explicit zero offset is sent rather than omitted.
+native := must(client.Insights.Create(ctx, gist.InsightParams{
+	Origin:         "gist",
+	ConversationID: 42,
+	MessageID:      7,
+	Quote:          "Export",
+	QuoteStart:     ptr(0),
+	QuoteLength:    ptr(6),
+	Kind:           "asked",
+	IdeaID:         7,
+	RequestID:      "gist-1",
+}))
+
+// Omitted update fields are preserved. Extra with nil values sends explicit
+// JSON nulls to clear the idea link and source URL.
+corrected := must(client.Insights.Update(ctx, 42, gist.InsightParams{
+	Kind:       "struggled",
+	Quote:      "Export all rows",
+	SaidAt:     "2026-12-02T10:00:00Z",
+	SourceName: ptr("Support call"),
+	SourceURL:  ptr("https://example.org/cases/13"),
+	ExternalID: ptr("case-13"),
+	ContactID:  9,
+	IdeaID:     8,
+}))
+cleared := must(client.Insights.Update(ctx, 42, gist.InsightParams{
+	Extra: gist.Extra{"idea_id": nil, "source_url": nil},
+}))
+fmt.Println(found["id"], external["id"], native["quote_start"], corrected["kind"], cleared["idea_id"], cleared["source_url"])
+```
+
+`Insights.List` sends `GET /insights` with `InsightListParams` (`Q`, `Origin` (`gist` or `external`), `SourceName`, `Kind` (`asked` or `struggled`), `IdeaID`, `From` and `To` as `YYYY-MM-DD` calendar dates, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `insights` and metadata comes from `pages`, ordered by newest `said_at` then `id` descending. `total_count` stays on the wire and is not a `Page` field or reader. Server `pages.next` links preserve the filters, omit `access_token` and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching or sending credentials in query parameters; an empty page ends iteration. Date filters are inclusive calendar dates in the workspace timezone. Unknown filters, malformed paging and non-string or NUL filter values are rejected by the server with HTTP 422 `*gist.UnprocessableEntityError`; an unavailable or hidden workspace returns HTTP 404 `*gist.NotFoundError` with `Couldn't find Insight`.
+
+`Insights.Find` sends `GET /insights/:id` and returns the unwrapped `insight` envelope with all server fields and explicit nulls preserved, including `origin`, `quote`, `kind`, `said_at`, `source_name`, `source_url`, `external_id`, `conversation_id`, `message_id`, `quote_start`, `quote_length`, `idea_id`, `contact_id` and `found_by_ai`. The `id` argument is validated locally before any request on `Find` and `Update`. Missing, foreign, hidden or dismissed insights and unavailable workspaces return HTTP 404 `*gist.NotFoundError`.
+
+`Insights.Create` sends `POST /insights` and `Insights.Update` sends `PATCH /insights/:id`, both as flat JSON with no query string and returning the unwrapped `insight` envelope. `InsightParams` carries `Origin`, `Kind`, `Quote`, `SaidAt`, `SourceName` (`*string`), `SourceURL` (`*string`), `ExternalID` (`*string`), `ConversationID`, `MessageID`, `QuoteStart` (`*int`), `QuoteLength` (`*int`), `IdeaID`, `ContactID`, `RequestID` and `Extra`; nested values pass through unchanged and caller inputs are never mutated. External capture uses `Origin: "external"` with `Kind`, `Quote`, `SaidAt` and optional attribution, contact and idea links; Gist evidence uses `Origin: "gist"` with `ConversationID`, `MessageID`, `Quote` and exact integer `QuoteStart`/`QuoteLength` offsets. `QuoteStart` and `QuoteLength` are pointers so an explicit zero offset is sent while nil omits the field; `SourceName`, `SourceURL` and `ExternalID` pointers allow explicit empty strings. Use `Extra` for explicit JSON null: omitting `idea_id` or `source_url` preserves it, while `gist.Extra{"idea_id": nil, "source_url": nil}` clears the links in the PATCH body. The SDK performs no new business validation, never generates a `request_id` and sends a caller-owned `request_id` verbatim; the response omits it. Same key with the same canonical payload replays the existing insight with HTTP 200; a reused key with a different payload or a different key on the same Gist span returns plain `*gist.APIError` with status 409, code `not_unique`, field `request_id` and message `Request already used`. External capture disabled on the server returns HTTP 404 `*gist.NotFoundError` with `Couldn't find Insight`; invalid fields or offsets return HTTP 422 `*gist.UnprocessableEntityError` with code `invalid_record` and `Invalid Feedback parameters`; a 2xx response with an `errors` body raises `*gist.UnprocessableEntityError` retaining status 200.
+
+Insights require OAuth `read_insights` for `List` and `Find` and `write_insights` for `Create` and `Update`, or a workspace API key. Read-only API keys can list and find; their POST and PATCH writes return HTTP 403 `*gist.PermissionError` with `This API key is read only`, while missing scope or missing permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`. On update, omitted fields are preserved, explicit nulls clear `idea_id` (including the merged idea) and external source URL/name/external ID/contact fields; Gist-origin insights accept only `kind` and `idea_id` edits and reject other fields with HTTP 422. Writes are never retried after an uncertain delivery, read timeout, reset or 5xx; 429 responses and pre-connection failures follow the normal retry rules, and GET list/find follow the shared GET retry rules. Never log credentials, insight evidence or quotes.
+
 ## Assets
 
 ```go
@@ -1260,7 +1335,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (169 operations and 520 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (173 operations and 528 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

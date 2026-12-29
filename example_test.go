@@ -1073,6 +1073,179 @@ func ExampleIdeaIssues_Unlink() {
 	// Output: 0
 }
 
+func ExampleInsights_List() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/insights" ||
+			r.URL.Query().Get("q") != "Export report" || r.URL.Query().Get("origin") != "external" ||
+			r.URL.Query().Get("from") != "2026-01-01" || r.URL.Query().Get("to") != "2026-02-01" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			exampleJSON(w, http.StatusOK, `{"insights":[{"id":44,"said_at":"2026-12-02T10:00:00.000Z"}],"total_count":2,"pages":{}}`)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"insights":[{"id":42,"said_at":"2026-12-01T09:00:00.000Z"}],"total_count":2,"pages":{"next":"/insights?from=2026-01-01&origin=external&page=2&per_page=1&q=Export+report&to=2026-02-01"}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	page, err := client.Insights.List(ctx, gist.InsightListParams{
+		Q:       "Export report",
+		Origin:  "external",
+		From:    "2026-01-01",
+		To:      "2026-02-01",
+		Page:    1,
+		PerPage: 1,
+	})
+	if err != nil {
+		panic(err)
+	}
+	next, err := page.NextPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.At(0)["id"], next.At(0)["id"])
+	// Output: 42 44
+}
+
+func ExampleInsights_Find() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/insights/42" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"insight":{"id":42,"origin":"external","quote":"Export all results","kind":"asked","source_url":"https://example.org/cases/12","idea_id":7,"found_by_ai":false}}`)
+	})
+	defer closeServer()
+
+	found, err := client.Insights.Find(context.Background(), 42)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(found["id"], found["kind"], found["idea_id"], found["found_by_ai"])
+	// Output: 42 asked 7 false
+}
+
+func ExampleInsights_Create() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/insights" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		switch body["origin"] {
+		case "external":
+			if body["quote"] != "Export all results" || body["request_id"] != "case-12" ||
+				body["idea_id"] != float64(7) || body["contact_id"] != float64(9) ||
+				body["source_name"] != "Requests" || body["source_url"] != "https://example.org/cases/12" {
+				http.Error(w, "unexpected external body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"insight":{"id":42,"origin":"external","quote":"Export all results","kind":"asked"}}`)
+		case "gist":
+			start, hasStart := body["quote_start"]
+			length, hasLength := body["quote_length"]
+			if body["quote"] != "Export" || body["request_id"] != "gist-1" ||
+				!hasStart || start != float64(0) || !hasLength || length != float64(6) {
+				http.Error(w, "unexpected gist body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"insight":{"id":43,"origin":"gist","quote":"Export","quote_start":0,"quote_length":6,"kind":"asked"}}`)
+		default:
+			http.Error(w, "unexpected origin", http.StatusBadRequest)
+		}
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	sourceName := "Requests"
+	sourceURL := "https://example.org/cases/12"
+	externalID := "case-12"
+	external, err := client.Insights.Create(ctx, gist.InsightParams{
+		Origin:     "external",
+		Kind:       "asked",
+		Quote:      "Export all results",
+		SaidAt:     "2026-12-01T09:00:00Z",
+		SourceName: &sourceName,
+		SourceURL:  &sourceURL,
+		ExternalID: &externalID,
+		IdeaID:     7,
+		ContactID:  9,
+		RequestID:  "case-12",
+	})
+	if err != nil {
+		panic(err)
+	}
+	// QuoteStart and QuoteLength are pointers so an explicit zero offset is sent.
+	quoteStart := 0
+	quoteLength := 6
+	native, err := client.Insights.Create(ctx, gist.InsightParams{
+		Origin:         "gist",
+		ConversationID: 42,
+		MessageID:      7,
+		Quote:          "Export",
+		QuoteStart:     &quoteStart,
+		QuoteLength:    &quoteLength,
+		Kind:           "asked",
+		IdeaID:         7,
+		RequestID:      "gist-1",
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(external["id"], native["id"], native["quote_start"], native["quote_length"])
+	// Output: 42 43 0 6
+}
+
+func ExampleInsights_Update() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/insights/42" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if idea, hasIdea := body["idea_id"]; hasIdea {
+			source, hasSource := body["source_url"]
+			if len(body) != 2 || idea != nil || !hasSource || source != nil {
+				http.Error(w, "expected explicit null idea_id and source_url", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"insight":{"id":42,"idea_id":null,"source_url":null,"kind":"asked"}}`)
+			return
+		}
+		if _, hasSource := body["source_url"]; hasSource || body["kind"] != "struggled" || body["quote"] != "Export all rows" || len(body) != 2 {
+			http.Error(w, "unexpected update body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"insight":{"id":42,"idea_id":7,"source_url":"https://example.org/cases/12","kind":"struggled","quote":"Export all rows"}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	// Omitting idea_id and source_url preserves them; Extra with nil values sends explicit JSON nulls.
+	updated, err := client.Insights.Update(ctx, 42, gist.InsightParams{Kind: "struggled", Quote: "Export all rows"})
+	if err != nil {
+		panic(err)
+	}
+	cleared, err := client.Insights.Update(ctx, 42, gist.InsightParams{
+		Extra: gist.Extra{"idea_id": nil, "source_url": nil},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(updated["kind"], updated["idea_id"], cleared["idea_id"], cleared["source_url"])
+	// Output: struggled 7 <nil> <nil>
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

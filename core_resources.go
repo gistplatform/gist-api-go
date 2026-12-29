@@ -86,6 +86,9 @@ type Ideas struct{ coreResource }
 // IdeaIssues is the idea issue links resource.
 type IdeaIssues struct{ coreResource }
 
+// Insights is the insights resource.
+type Insights struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

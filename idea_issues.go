@@ -4,8 +4,8 @@ import "context"
 
 // IdeaIssueSearchParams are the attributes for IdeaIssues.Search. Provider is
 // the connected external provider ID (app-N) and Query is the search text.
-// Extra is merged first and typed fields override it; nil Extra values are
-// omitted. The SDK does not add confirm or request_id fields.
+// Extra is merged first and typed fields override it. The SDK does not add
+// confirm or request_id fields.
 type IdeaIssueSearchParams struct {
 	Provider string
 	Query    string

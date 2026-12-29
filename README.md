@@ -917,12 +917,16 @@ must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
 }))
 
 // Alternative: create a GitHub issue using the strings from github_destination.
-github := issues["github_destination"].(map[string]any)
-must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
-	Provider: "github", Title: "Export reports", RequestID: "gh-1", Confirm: ptr(true),
-	Repository: github["repository"].(string), RepositoryID: github["repository_id"].(string),
-	Visibility: github["visibility"].(string),
-}))
+github, _ := issues["github_destination"].(map[string]any)
+repo, hasRepo := github["repository"].(string)
+repoID, hasID := github["repository_id"].(string)
+visibility, hasVisibility := github["visibility"].(string)
+if hasRepo && hasID && hasVisibility {
+	must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+		Provider: "github", Title: "Export reports", RequestID: "gh-1", Confirm: ptr(true),
+		Repository: repo, RepositoryID: repoID, Visibility: visibility,
+	}))
+}
 
 // Alternative: create a Jira issue. fields maps field IDs to scalar strings or numbers.
 must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{

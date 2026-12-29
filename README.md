@@ -949,15 +949,17 @@ must(client.IdeaIssues.Update(ctx, 42, 7, gist.IdeaIssueParams{
 // Re-read issue 7 from its provider. Refresh takes no attributes and sends no body.
 must(client.IdeaIssues.Refresh(ctx, 42, 7))
 
-// Submit a caller-owned status event through a client with the linked provider
-// application's Gist OAuth grant. Reuse the same delivery_id, timestamp,
-// external_id and state_type on any explicit retry; the SDK never generates them.
-must(client.IdeaIssues.StatusEvent(ctx, 42, 7, gist.IdeaIssueParams{
-	DeliveryID: "123e4567-e89b-12d3-a456-426614174000",
-	Timestamp:  1800000000,
+// Use the linked provider application's Gist OAuth grant for an external link.
+// Supply a unique UUID per delivery. Send within 300 seconds and reuse the
+// same event, including its timestamp, for any explicit retry.
+providerClient := must(gist.NewClient(os.Getenv("GIST_PROVIDER_OAUTH_TOKEN")))
+event := gist.IdeaIssueParams{
+	DeliveryID: os.Getenv("GIST_DELIVERY_UUID"),
+	Timestamp:  time.Now().Unix(),
 	ExternalID: "ext-7",
 	StateType:  "completed",
-}))
+}
+must(providerClient.IdeaIssues.StatusEvent(ctx, 42, 7, event))
 
 // Unlink issue 7. Confirmation goes in the DELETE JSON body, never the query.
 must(client.IdeaIssues.Unlink(ctx, 42, 7, gist.IdeaIssueParams{Confirm: ptr(true)}))

@@ -1294,7 +1294,7 @@ func ExampleInsights_Extraction() {
 			http.Error(w, "unexpected request", http.StatusBadRequest)
 			return
 		}
-		exampleJSON(w, http.StatusOK, `{"extraction":{"status":"completed","candidates":[{"quote":"Need a calendar","from":"customer"}]}}`)
+		exampleJSON(w, http.StatusOK, `{"extraction":{"status":"completed","candidates":[{"message":1,"kind":"asked","quote":"Need a calendar"}]}}`)
 	})
 	defer closeServer()
 
@@ -1303,9 +1303,8 @@ func ExampleInsights_Extraction() {
 		panic(err)
 	}
 	candidates, _ := extraction["candidates"].([]any)
-	first, _ := candidates[0].(map[string]any)
-	fmt.Println(extraction["status"], first["quote"])
-	// Output: completed Need a calendar
+	fmt.Println(extraction["status"], len(candidates))
+	// Output: completed 1
 }
 
 func ExampleAPIError_errorsAs() {

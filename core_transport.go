@@ -28,7 +28,7 @@ const (
 	// DefaultBaseURL is the public Gist API origin.
 	DefaultBaseURL = "https://api.getgist.com"
 	// Version is the Go SDK release version.
-	Version = "1.0.0"
+	Version = "1.1.0"
 
 	defaultOpenTimeout = 5 * time.Second
 	defaultReadTimeout = 30 * time.Second

@@ -7,7 +7,7 @@ The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`.
 ## Installation
 
 ```sh
-go get github.com/gistplatform/gist-api-go@v1.0.0
+go get github.com/gistplatform/gist-api-go@v1.1.0
 ```
 
 ```go
@@ -1521,7 +1521,7 @@ go run ./cmd/parity <path-to-contract.md>
 The release metadata tests check `Version`, the dated `CHANGELOG.md` section, the MIT license, README coverage and the CI workflow. To verify a tag against `Version` and the changelog locally without pushing anything:
 
 ```sh
-GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.0.0 go test -count=1 -run TestReleaseMetadata .
+GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.1.0 go test -count=1 -run TestReleaseMetadata .
 ```
 
 ### Live smoke check

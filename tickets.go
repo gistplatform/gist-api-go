@@ -63,10 +63,11 @@ type TicketMessagesParams struct {
 }
 
 // TicketParams are the open attributes for Tickets.Create, Tickets.Update,
-// Conversations.ConvertToTicket, Tickets.AddNote, Tickets.Assign and
-// Tickets.ChangeStatus. Extra is merged first, typed fields override it, and
-// nested values are passed through literally. SkipNotifications is a pointer
-// so false is sent explicitly. Use Extra to send explicit JSON null, such as
+// Conversations.ConvertToTicket, Tickets.AddNote, Tickets.Assign,
+// Tickets.ChangeStatus, Tickets.Link, Tickets.Unlink, Tickets.Share and
+// Tickets.Delete. Extra is merged first, typed fields override it, and nested
+// values are passed through literally. SkipNotifications is a pointer so false
+// is sent explicitly. Use Extra to send explicit JSON null, such as
 // {"team_assigned_id": nil} for an internal ticket with no team,
 // {"description": nil} to clear a description on update or
 // {"assignee_id": nil} to clear a ticket assignment.
@@ -379,6 +380,65 @@ func (t *Tickets) ChangeStatus(ctx context.Context, ticketID any, params TicketP
 		return nil, err
 	}
 	return t.writeObject(ctx, "PATCH", path+"/status", ticketBody(params), "ticket", true)
+}
+
+// Link calls POST /tickets/:ticket_id/link and returns the unwrapped ticket
+// envelope. ConversationID and optional actor fields such as TeammateID, Email
+// or From are sent in the JSON body. Writes are never retried after an
+// uncertain delivery.
+func (t *Tickets) Link(ctx context.Context, ticketID any, params TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "ticket_id", value: ticketID})
+	if err != nil {
+		return nil, err
+	}
+	return t.writeObject(ctx, "POST", path+"/link", ticketBody(params), "ticket", true)
+}
+
+// Unlink calls DELETE /tickets/:ticket_id/link and returns the unwrapped ticket
+// envelope. ConversationID is sent in the JSON body, never the query string,
+// along with optional actor fields. Writes are never retried after an uncertain
+// delivery.
+func (t *Tickets) Unlink(ctx context.Context, ticketID any, params TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "ticket_id", value: ticketID})
+	if err != nil {
+		return nil, err
+	}
+	return t.writeObject(ctx, "DELETE", path+"/link", ticketBody(params), "ticket", true)
+}
+
+// Share calls POST /tickets/:ticket_id/share and returns the unwrapped ticket
+// envelope. When optional actor attrs are omitted an empty JSON object is sent.
+// Writes are never retried after an uncertain delivery.
+func (t *Tickets) Share(ctx context.Context, ticketID any, params ...TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "ticket_id", value: ticketID})
+	if err != nil {
+		return nil, err
+	}
+	var options TicketParams
+	if len(params) > 0 {
+		options = params[0]
+	}
+	return t.writeObject(ctx, "POST", path+"/share", ticketBody(options), "ticket", true)
+}
+
+// Delete calls DELETE /tickets/:id and returns the unwrapped deleted ticket
+// returned with HTTP 200. When optional actor attrs are omitted the request has
+// no body and no Content-Type; actor attrs are sent as JSON. Writes are never
+// retried after an uncertain delivery.
+func (t *Tickets) Delete(ctx context.Context, id any, params ...TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "id", value: id})
+	if err != nil {
+		return nil, err
+	}
+	var options TicketParams
+	if len(params) > 0 {
+		options = params[0]
+	}
+	body := ticketBody(options)
+	if len(body) == 0 {
+		return t.transport.objectRequest(ctx, requestSpec{method: "DELETE", path: path}, "ticket", true)
+	}
+	return t.writeObject(ctx, "DELETE", path, body, "ticket", true)
 }
 
 // ConvertToTicket calls POST /conversations/:conversation_id/convert and

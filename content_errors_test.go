@@ -77,6 +77,16 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 			_, err := client.Tickets.ChangeStatus(ctx, 7, gist.TicketParams{State: "closed"})
 			return err
 		}},
+		{"tickets.link", func() error {
+			_, err := client.Tickets.Link(ctx, 7, gist.TicketParams{ConversationID: 42})
+			return err
+		}},
+		{"tickets.unlink", func() error {
+			_, err := client.Tickets.Unlink(ctx, 7, gist.TicketParams{ConversationID: 42})
+			return err
+		}},
+		{"tickets.share", func() error { _, err := client.Tickets.Share(ctx, 7); return err }},
+		{"tickets.delete", func() error { _, err := client.Tickets.Delete(ctx, 7); return err }},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

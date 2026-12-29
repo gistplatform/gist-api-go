@@ -2,7 +2,7 @@
 
 A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 152 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 156 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -147,7 +147,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
-| `ticket_types`, `ticket_states`, `tickets` (reads including `Tickets.Messages` with `read_tickets`; writes including `Tickets.AddNote`, `Tickets.Assign` and `Tickets.ChangeStatus` with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
+| `ticket_types`, `ticket_states`, `tickets` (reads including `Tickets.Messages` with `read_tickets`; writes including `Tickets.AddNote`, `Tickets.Assign`, `Tickets.ChangeStatus`, `Tickets.Link`, `Tickets.Unlink`, `Tickets.Share` and `Tickets.Delete` with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -791,6 +791,24 @@ snoozed := must(client.Tickets.ChangeStatus(ctx, 7, gist.TicketParams{
 	State: "snoozed", SnoozeUntil: time.Now().Add(time.Hour).Unix(), Email: "ada@example.com",
 }))
 fmt.Println(note["id"], assigned["team_assigned_id"], unassigned["team_assigned_id"], snoozed["state"], snoozed["snoozed_until"])
+
+// Link and unlink a conversation, then share and delete distinct tickets.
+// Share needs a pre-linked ticket, so it never reuses the unlinked ticket.
+linked := must(client.Tickets.Link(ctx, 7, gist.TicketParams{
+	ConversationID: 42, From: map[string]any{"type": "bot"},
+}))
+unlinked := must(client.Tickets.Unlink(ctx, 7, gist.TicketParams{
+	ConversationID: 42, TeammateID: 5,
+}))
+shared := must(client.Tickets.Share(ctx, 8))
+sharedWithActor := must(client.Tickets.Share(ctx, 9, gist.TicketParams{
+	From: map[string]any{"type": "bot"},
+}))
+deleted := must(client.Tickets.Delete(ctx, 10))
+deletedWithActor := must(client.Tickets.Delete(ctx, 11, gist.TicketParams{
+	Email: "ada@example.com",
+}))
+fmt.Println(linked["linked_conversation_id"], unlinked["linked_conversation_id"], shared["shared"], sharedWithActor["shared"], deleted["id"], deletedWithActor["id"])
 ```
 
 `TicketTypes.List` and `TicketStates.List` send `GET /ticket_types` and `GET /ticket_states` and return a `*gist.Page` whose records come from `ticket_types` or `ticket_states`, with empty `Pages` and no next page. `TicketTypeListParams.Archived: true` sends `archived=true` and selects archived types only; false or omitted selects active types. `TicketTypes.Find` needs `Archived: true` to find an archived type and otherwise returns `*gist.NotFoundError`. `TicketStates.List` always includes archived states. `Tickets.List` sends `GET /tickets` with `Kind` (`customer` or `internal`), `Page`, `PerPage` (default 50, maximum 150), `OrderBy` (`updated_at` or `created_at`), `Sort` (the `sort` alias; the server prefers it when both are sent), `Order` (`asc` or `desc`) and the opaque `StartingAfter` cursor; records come from `tickets` and metadata from `pages`. An empty result returns `{"tickets":{}}`, which becomes an empty `*gist.Page` with no next page. `NextPage` follows `pages.next` unchanged, preserving filters and opaque cursor suffixes such as `.bound` for ascending `updated_at`, and stops after an empty final page. `TicketTypes.Find` and `Tickets.Find` unwrap the `ticket_type` and `ticket` envelopes and return the complete record.
@@ -800,6 +818,8 @@ fmt.Println(note["id"], assigned["team_assigned_id"], unassigned["team_assigned_
 `Tickets.Create` sends `POST /tickets`, `Conversations.ConvertToTicket` sends `POST /conversations/:conversation_id/convert` and `Tickets.Update` sends `PATCH /tickets/:id`, all as JSON with no query string, returning the unwrapped `ticket` envelope (HTTP 201 for create and convert, HTTP 200 for update) and preserving unknown ticket fields. `TicketParams` carries `TicketTypeID`, `TicketStateID`, `CompanyID`, `Title`, `Description` (`*string`), `Fields`, `SkipNotifications` (`*bool`, so `false` is sent explicitly), `Contact`, `Message`, `Body`, `MessageType`, `ConversationID`, `TeamAssignedID`, `TeammateAssignedID`, `AssigneeID`, `AssigneeType`, `State`, `SnoozeUntil`, `TeammateID`, `Email`, `From` and `Extra`; nested maps and custom field values pass through unchanged and caller inputs are never mutated. Customer creation takes `Contact` with one of `id`, `user_id` or `email` and `Message` with `body` and `from`; internal creation takes `ConversationID`, `TeamAssignedID` and `TeammateAssignedID`, where omitting `TeamAssignedID` uses the ticket type's default team and `Extra: gist.Extra{"team_assigned_id": nil}` sends explicit null for no team. `Tickets.Update` forwards only the supplied keys; use `Extra` with a nil value for explicit null clears such as `description` or `company_id`. `Tickets.Update` and `Conversations.ConvertToTicket` validate their path IDs locally before any request; invalid or forbidden keys are left to the server, which rejects them with HTTP 422 `*gist.UnprocessableEntityError`. A duplicate conversion returns a plain `*gist.APIError` with status 409 and the existing ticket under `"ticket"` in its raw `Body`; every call is an explicit request, never replayed. Customer `Tickets.Create` and `Conversations.ConvertToTicket` also require `write_conversations` for OAuth tokens; read-only API keys receive HTTP 403 `*gist.PermissionError` on all writes. Writes are never retried after an uncertain delivery, read timeout, reset, 503 or other 5xx; local validation and server validation failures such as 400, 403, 404, 409 and 422 are raised with their typed error classes.
 
 `Tickets.Messages(ctx, ticketID, params...)` sends `GET /tickets/:ticket_id/messages` with `TicketMessagesParams` (`Page`, `PerPage` maximum 150, `Order`, `OrderBy`, `Sort`, `StartingAfter`, `Extra`) and returns a `*gist.Page` whose records come from `messages` and metadata from `pages`; an empty result returns no records with empty `Pages`, and `NextPage` follows `pages.next` unchanged, preserving opaque cursor suffixes such as `.bound`. `Tickets.AddNote` sends `POST /tickets/:ticket_id/messages` and returns the unwrapped `message` envelope; `Tickets.Assign` sends `PATCH /tickets/:ticket_id/assign` and `Tickets.ChangeStatus` sends `PATCH /tickets/:ticket_id/status`, both returning the unwrapped `ticket` envelope. These methods take `TicketParams` with `Body`, `MessageType` (`note`; any other value such as `reply` is rejected by the server with HTTP 422 code `internal_ticket_notes_only`), `AssigneeID`, `AssigneeType` (`team` assigns a team), `State` (`open`, `closed` or `snoozed`), `SnoozeUntil` (Unix seconds) and the shared actor fields `TeammateID`, `Email` and `From`. Use `Extra: gist.Extra{"assignee_id": nil}` for explicit null unassignment. These routes apply to internal tickets only; customer tickets return HTTP 422 code `use_conversation` without any conversation request, and notes never post to the customer conversation. `ticket_id` is validated locally before any request. Read-only API keys can call `Tickets.Messages` but receive HTTP 403 `*gist.PermissionError` on note, assignment and status writes, which are never retried after an uncertain delivery, read timeout, reset, 503 or other 5xx.
+
+`Tickets.Link` sends `POST /tickets/:ticket_id/link` with `ConversationID` and optional actor fields in `TicketParams` as JSON and returns the unwrapped `ticket` envelope. `Tickets.Unlink` sends `DELETE /tickets/:ticket_id/link` with `conversation_id` in the JSON body and `Content-Type: application/json`, never in the query string, and returns the unwrapped updated ticket. `Tickets.Share` sends `POST /tickets/:ticket_id/share` and returns the unwrapped ticket, sending an empty JSON object `{}` when optional actor attrs are omitted. `Tickets.Delete` sends `DELETE /tickets/:id`, returning the unwrapped deleted ticket from HTTP 200; when actor attrs are omitted it sends no body and no `Content-Type`, and when provided it sends them as JSON. All four act on internal tickets only and require `write_tickets` (read-only API keys return HTTP 403 `*gist.PermissionError`); customer tickets return HTTP 422 code `use_conversation`, and server validation surfaces `other_contact`, `shared` or `already_shared` errors as `*gist.UnprocessableEntityError`. `ticket_id` and `id` are validated locally before any request; writes are never retried after an uncertain delivery, read timeout, reset, 503 or other 5xx. Deletion soft-deletes the internal conversation, so later `Tickets.Find` calls return 404.
 
 ## Assets
 
@@ -1094,7 +1114,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (152 operations and 486 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (156 operations and 494 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

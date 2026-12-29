@@ -102,6 +102,7 @@ func TestReleaseMetadata(t *testing.T) {
 		"TicketTypes.List", "TicketTypes.Find", "TicketStates.List", "Tickets.List", "Tickets.Find", "Tickets.Search",
 		"Tickets.Create", "Tickets.Update", "Conversations.ConvertToTicket", "TicketParams",
 		"Tickets.Messages", "Tickets.AddNote", "Tickets.Assign", "Tickets.ChangeStatus", "TicketMessagesParams",
+		"Tickets.Link", "Tickets.Unlink", "Tickets.Share", "Tickets.Delete",
 		"json.Number", "Extra", "CORE-038", "APIError", "raw response body",
 		"NextPage", "Pager", "page.All(ctx)", "Go 1.23",
 		"4uowcpnl", "GIST_API_KEY", "collections.update", "Articles.Search",

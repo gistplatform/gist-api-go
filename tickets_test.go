@@ -866,6 +866,12 @@ var (
 		strings.Replace(ticketJSON, `"state":"open"`, `"state":"snoozed"`, 1),
 		`"snoozed_until":null`, `"snoozed_until":1800000000`, 1,
 	)
+	unlinkedTicketJSON      = strings.Replace(ticketJSON, `"linked_conversation_id":42`, `"linked_conversation_id":null`, 1)
+	unlinkedOtherTicketJSON = strings.Replace(otherTicketJSON, `"linked_conversation_id":42`, `"linked_conversation_id":null`, 1)
+	sharedTicketJSON        = strings.Replace(ticketJSON, `"shared":false`, `"shared":true`, 1)
+	sharedOtherTicketJSON   = strings.Replace(otherTicketJSON, `"shared":false`, `"shared":true`, 1)
+	deletedTicketJSON       = strings.Replace(ticketJSON, `"title":"Refund escalation"`, `"title":"Deleted ticket"`, 1)
+	actorDeletedTicketJSON  = strings.Replace(ticketJSON, `"title":"Refund escalation"`, `"title":"Deleted"`, 1)
 )
 
 func TestRES341(t *testing.T) {
@@ -1490,6 +1496,646 @@ func TestRES354(t *testing.T) {
 		}
 		contentAssertJSONBody(t, request, wantBodies[i])
 	}
+}
+
+func TestRES355(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"ticket":`+ticketJSON+`,"extra":"ignored"}`)
+	})
+	client := mustNewClient(t, server.URL())
+	got, err := client.Tickets.Link(context.Background(), 7, gist.TicketParams{
+		ConversationID: 42,
+		From:           map[string]any{"type": "bot"},
+	})
+	if err != nil {
+		t.Fatalf("Link: %v", err)
+	}
+	assertMapJSON(t, got, ticketJSON)
+	if got["linked_conversation_id"] != jsonNumber("42") {
+		t.Fatalf("linked_conversation_id=%#v", got["linked_conversation_id"])
+	}
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPost || request.RequestURI != "/tickets/7/link" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"conversation_id":42,"from":{"type":"bot"}}`)
+}
+
+func TestRES356(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusUnprocessableEntity, `{"errors":[{"code":"other_contact","message":"Choose a conversation with the same contact."}]}`)
+	})
+	client := mustNewClient(t, server.URL())
+	_, err := client.Tickets.Link(context.Background(), 7, gist.TicketParams{ConversationID: 43})
+	var unprocessable *gist.UnprocessableEntityError
+	if !errors.As(err, &unprocessable) {
+		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)
+	}
+	if unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "other_contact" || unprocessable.Message != "Choose a conversation with the same contact." {
+		t.Fatalf("status=%d code=%#v message=%q", unprocessable.Status, unprocessable.Code, unprocessable.Message)
+	}
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPost || request.RequestURI != "/tickets/7/link" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"conversation_id":43}`)
+}
+
+func TestRES357(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"ticket":`+unlinkedTicketJSON+`,"extra":"ignored"}`)
+	})
+	client := mustNewClient(t, server.URL())
+	got, err := client.Tickets.Unlink(context.Background(), 7, gist.TicketParams{
+		ConversationID: 42,
+		TeammateID:     5,
+	})
+	if err != nil {
+		t.Fatalf("Unlink: %v", err)
+	}
+	assertMapJSON(t, got, unlinkedTicketJSON)
+	if value, exists := got["linked_conversation_id"]; !exists || value != nil {
+		t.Fatalf("linked_conversation_id=%#v exists=%t, want null", value, exists)
+	}
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodDelete || request.RequestURI != "/tickets/7/link" || request.RawQuery != "" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"conversation_id":42,"teammate_id":5}`)
+}
+
+func TestRES358(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"ticket":`+unlinkedOtherTicketJSON+`}`)
+			return
+		}
+		writeJSONBody(w, http.StatusUnprocessableEntity, `{"errors":[{"code":"shared","message":"A shared ticket cannot be unlinked or moved."}]}`)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	got, err := client.Tickets.Unlink(ctx, 8, gist.TicketParams{ConversationID: 42})
+	if err != nil {
+		t.Fatalf("Unlink: %v", err)
+	}
+	assertMapJSON(t, got, unlinkedOtherTicketJSON)
+	if value, exists := got["linked_conversation_id"]; !exists || value != nil {
+		t.Fatalf("linked_conversation_id=%#v exists=%t, want null", value, exists)
+	}
+	_, err = client.Tickets.Unlink(ctx, 9, gist.TicketParams{ConversationID: 42})
+	var unprocessable *gist.UnprocessableEntityError
+	if !errors.As(err, &unprocessable) {
+		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)
+	}
+	if unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "shared" || unprocessable.Message != "A shared ticket cannot be unlinked or moved." {
+		t.Fatalf("status=%d code=%#v message=%q", unprocessable.Status, unprocessable.Code, unprocessable.Message)
+	}
+	requests := server.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests=%d, want 2", len(requests))
+	}
+	wantURIs := []string{"/tickets/8/link", "/tickets/9/link"}
+	for i, request := range requests {
+		if request.Method != http.MethodDelete || request.RequestURI != wantURIs[i] || request.RawQuery != "" {
+			t.Fatalf("request %d=%#v, want DELETE %s with no query", i, request, wantURIs[i])
+		}
+		if request.Header.Get("Authorization") != "Bearer tok" {
+			t.Fatalf("request %d Authorization=%q", i, request.Header.Get("Authorization"))
+		}
+		contentAssertJSONBody(t, request, `{"conversation_id":42}`)
+	}
+}
+
+func TestRES359(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"ticket":`+sharedTicketJSON+`,"extra":"ignored"}`)
+	})
+	client := mustNewClient(t, server.URL())
+	got, err := client.Tickets.Share(context.Background(), 7, gist.TicketParams{
+		From: map[string]any{"type": "bot"},
+	})
+	if err != nil {
+		t.Fatalf("Share: %v", err)
+	}
+	assertMapJSON(t, got, sharedTicketJSON)
+	if got["shared"] != true {
+		t.Fatalf("shared=%#v, want true", got["shared"])
+	}
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPost || request.RequestURI != "/tickets/7/share" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"from":{"type":"bot"}}`)
+}
+
+func TestRES360(t *testing.T) {
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		if index == 0 {
+			writeJSONBody(w, http.StatusOK, `{"ticket":`+sharedOtherTicketJSON+`}`)
+			return
+		}
+		writeJSONBody(w, http.StatusUnprocessableEntity, `{"errors":[{"code":"already_shared","message":"This conversation already shares a ticket."}]}`)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	got, err := client.Tickets.Share(ctx, 8)
+	if err != nil {
+		t.Fatalf("Share: %v", err)
+	}
+	assertMapJSON(t, got, sharedOtherTicketJSON)
+	if got["shared"] != true {
+		t.Fatalf("shared=%#v, want true", got["shared"])
+	}
+	_, err = client.Tickets.Share(ctx, 7)
+	var unprocessable *gist.UnprocessableEntityError
+	if !errors.As(err, &unprocessable) {
+		t.Fatalf("got %T: %v, want UnprocessableEntityError", err, err)
+	}
+	if unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "already_shared" || unprocessable.Message != "This conversation already shares a ticket." {
+		t.Fatalf("status=%d code=%#v message=%q", unprocessable.Status, unprocessable.Code, unprocessable.Message)
+	}
+	requests := server.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests=%d, want 2", len(requests))
+	}
+	wantURIs := []string{"/tickets/8/share", "/tickets/7/share"}
+	for i, request := range requests {
+		if request.Method != http.MethodPost || request.RequestURI != wantURIs[i] {
+			t.Fatalf("request %d=%#v, want POST %s", i, request, wantURIs[i])
+		}
+		if request.Header.Get("Authorization") != "Bearer tok" {
+			t.Fatalf("request %d Authorization=%q", i, request.Header.Get("Authorization"))
+		}
+		if string(request.Body) != "{}" {
+			t.Fatalf("request %d body=%q, want {}", i, string(request.Body))
+		}
+		contentAssertJSONBody(t, request, `{}`)
+	}
+}
+
+func TestRES361(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"ticket":`+deletedTicketJSON+`,"extra":"ignored"}`)
+	})
+	client := mustNewClient(t, server.URL())
+	got, err := client.Tickets.Delete(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	assertMapJSON(t, got, deletedTicketJSON)
+	if got["id"] != jsonNumber("7") {
+		t.Fatalf("id=%#v, want 7", got["id"])
+	}
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodDelete || request.RequestURI != "/tickets/7" || request.RawQuery != "" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	if request.Header.Get("Content-Type") != "" || len(request.Body) != 0 {
+		t.Fatalf("DELETE sent body or content type: %#v", request)
+	}
+}
+
+func TestRES362(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"ticket":`+actorDeletedTicketJSON+`}`)
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+	got, err := client.Tickets.Delete(ctx, 7, gist.TicketParams{
+		From: map[string]any{"type": "bot"},
+	})
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	assertMapJSON(t, got, actorDeletedTicketJSON)
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodDelete || request.RequestURI != "/tickets/7" || request.RawQuery != "" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"from":{"type":"bot"}}`)
+
+	baseURL, accepts := startClosingServer(t)
+	pause := &pauseRecorder{}
+	retrying, err := gist.NewClient("tok", gist.WithBaseURL(baseURL), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = retrying.Tickets.Delete(ctx, 8)
+	var connErr *gist.ConnectionError
+	if !errors.As(err, &connErr) {
+		t.Fatalf("lost delete got %T: %v, want ConnectionError", err, err)
+	}
+	if accepts() != 1 {
+		t.Fatalf("connections=%d, want 1", accepts())
+	}
+	if len(pause.durations()) != 0 {
+		t.Fatalf("pauses=%v, want none", pause.durations())
+	}
+}
+
+func TestTicketLinkShareDeleteFailuresAndTransport(t *testing.T) {
+	t.Run("invalid ids do not dispatch", func(t *testing.T) {
+		server := contentNoRequestServer(t)
+		client := mustNewClient(t, server.URL())
+		ctx := context.Background()
+		for _, invalid := range []any{nil, "", " ", ".", ".."} {
+			ticketMessage := "ticket_id is required"
+			idMessage := "id is required"
+			if invalid == "." || invalid == ".." {
+				ticketMessage = "ticket_id is invalid"
+				idMessage = "id is invalid"
+			}
+			_, err := client.Tickets.Link(ctx, invalid, gist.TicketParams{ConversationID: 42})
+			requireArgError(t, err, ticketMessage)
+			_, err = client.Tickets.Unlink(ctx, invalid, gist.TicketParams{ConversationID: 42})
+			requireArgError(t, err, ticketMessage)
+			_, err = client.Tickets.Share(ctx, invalid)
+			requireArgError(t, err, ticketMessage)
+			_, err = client.Tickets.Delete(ctx, invalid)
+			requireArgError(t, err, idMessage)
+		}
+		if server.Count() != 0 {
+			t.Fatalf("requests=%d, want 0", server.Count())
+		}
+	})
+
+	t.Run("path ids encode once", func(t *testing.T) {
+		server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, http.StatusOK, `{"ticket":{"id":7}}`)
+		})
+		client := mustNewClient(t, server.URL())
+		ctx := context.Background()
+		if _, err := client.Tickets.Link(ctx, "a.b/c", gist.TicketParams{ConversationID: 42}); err != nil {
+			t.Fatalf("Link: %v", err)
+		}
+		if _, err := client.Tickets.Unlink(ctx, "a.b/c", gist.TicketParams{ConversationID: 42}); err != nil {
+			t.Fatalf("Unlink: %v", err)
+		}
+		if _, err := client.Tickets.Share(ctx, "a.b/c"); err != nil {
+			t.Fatalf("Share: %v", err)
+		}
+		if _, err := client.Tickets.Delete(ctx, "a.b/c"); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		requests := server.Requests()
+		want := []struct {
+			method string
+			uri    string
+		}{
+			{http.MethodPost, "/tickets/a%2Eb%2Fc/link"},
+			{http.MethodDelete, "/tickets/a%2Eb%2Fc/link"},
+			{http.MethodPost, "/tickets/a%2Eb%2Fc/share"},
+			{http.MethodDelete, "/tickets/a%2Eb%2Fc"},
+		}
+		if len(requests) != len(want) {
+			t.Fatalf("requests=%d, want %d", len(requests), len(want))
+		}
+		for i, request := range requests {
+			if request.Method != want[i].method || request.RequestURI != want[i].uri {
+				t.Fatalf("request %d=%#v, want %s %s", i, request, want[i].method, want[i].uri)
+			}
+		}
+	})
+
+	t.Run("actor fields pass through", func(t *testing.T) {
+		server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, http.StatusOK, `{"ticket":{"id":7}}`)
+		})
+		client := mustNewClient(t, server.URL())
+		ctx := context.Background()
+		if _, err := client.Tickets.Link(ctx, 7, gist.TicketParams{
+			ConversationID: 42, Email: "ada@example.com",
+		}); err != nil {
+			t.Fatalf("Link: %v", err)
+		}
+		if _, err := client.Tickets.Unlink(ctx, 8, gist.TicketParams{
+			ConversationID: 42, From: map[string]any{"type": "teammate", "teammate_id": 5},
+		}); err != nil {
+			t.Fatalf("Unlink: %v", err)
+		}
+		if _, err := client.Tickets.Share(ctx, 9, gist.TicketParams{TeammateID: 5}); err != nil {
+			t.Fatalf("Share: %v", err)
+		}
+		if _, err := client.Tickets.Delete(ctx, 10, gist.TicketParams{Email: "ada@example.com"}); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		requests := server.Requests()
+		want := []struct {
+			method string
+			uri    string
+			body   string
+		}{
+			{http.MethodPost, "/tickets/7/link", `{"conversation_id":42,"email":"ada@example.com"}`},
+			{http.MethodDelete, "/tickets/8/link", `{"conversation_id":42,"from":{"type":"teammate","teammate_id":5}}`},
+			{http.MethodPost, "/tickets/9/share", `{"teammate_id":5}`},
+			{http.MethodDelete, "/tickets/10", `{"email":"ada@example.com"}`},
+		}
+		if len(requests) != len(want) {
+			t.Fatalf("requests=%d, want %d", len(requests), len(want))
+		}
+		for i, request := range requests {
+			if request.Method != want[i].method || request.RequestURI != want[i].uri {
+				t.Fatalf("request %d=%#v, want %s %s", i, request, want[i].method, want[i].uri)
+			}
+			contentAssertJSONBody(t, request, want[i].body)
+		}
+	})
+
+	t.Run("maps unlink body, auth, permission, unavailable and customer-ticket refusals", func(t *testing.T) {
+		pause := &pauseRecorder{}
+		server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+			switch index {
+			case 0:
+				writeJSONBody(w, http.StatusBadRequest, `{"errors":[{"code":"invalid_parameters","message":"Provide conversation_id in the JSON body."}]}`)
+			case 1:
+				writeJSONBody(w, http.StatusUnauthorized, `{"errors":[{"code":"authentication_failed","message":"Access token is missing in the request"}]}`)
+			case 2:
+				writeJSONBody(w, http.StatusForbidden, `{"errors":[{"code":"action_forbidden","message":"This API key is read only"}]}`)
+			case 3:
+				writeJSONBody(w, http.StatusNotFound, `{"errors":[{"code":"not_found","field":"id","value":"10","message":"Couldn't find Ticket"}]}`)
+			default:
+				writeJSONBody(w, http.StatusUnprocessableEntity, `{"errors":[{"code":"use_conversation","message":"Use the conversation for this customer ticket."}]}`)
+			}
+		})
+		client, err := gist.NewClient("api-key", gist.WithBaseURL(server.URL()), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+		ctx := context.Background()
+
+		_, err = client.Tickets.Unlink(ctx, 7, gist.TicketParams{ConversationID: 42})
+		var badRequest *gist.BadRequestError
+		if !errors.As(err, &badRequest) {
+			t.Fatalf("unlink body got %T: %v, want BadRequestError", err, err)
+		}
+		if badRequest.Status != http.StatusBadRequest || badRequest.Code != "invalid_parameters" || badRequest.Message != "Provide conversation_id in the JSON body." {
+			t.Fatalf("unlink body status=%d code=%#v message=%q", badRequest.Status, badRequest.Code, badRequest.Message)
+		}
+
+		_, err = client.Tickets.Link(ctx, 8, gist.TicketParams{ConversationID: 42})
+		var auth *gist.AuthenticationError
+		if !errors.As(err, &auth) {
+			t.Fatalf("link auth got %T: %v, want AuthenticationError", err, err)
+		}
+		if auth.Status != http.StatusUnauthorized || auth.Code != "authentication_failed" || auth.Message != "Access token is missing in the request" {
+			t.Fatalf("link auth status=%d code=%#v message=%q", auth.Status, auth.Code, auth.Message)
+		}
+
+		_, err = client.Tickets.Share(ctx, 9)
+		var permission *gist.PermissionError
+		if !errors.As(err, &permission) {
+			t.Fatalf("share scope got %T: %v, want PermissionError", err, err)
+		}
+		if permission.Status != http.StatusForbidden || permission.Code != "action_forbidden" || permission.Message != "This API key is read only" {
+			t.Fatalf("share scope status=%d code=%#v message=%q", permission.Status, permission.Code, permission.Message)
+		}
+
+		_, err = client.Tickets.Delete(ctx, 10)
+		var notFound *gist.NotFoundError
+		if !errors.As(err, &notFound) {
+			t.Fatalf("delete unavailable got %T: %v, want NotFoundError", err, err)
+		}
+		if notFound.Status != http.StatusNotFound || notFound.Code != "not_found" || notFound.Message != "Couldn't find Ticket" {
+			t.Fatalf("delete unavailable status=%d code=%#v message=%q", notFound.Status, notFound.Code, notFound.Message)
+		}
+
+		_, err = client.Tickets.Link(ctx, 11, gist.TicketParams{ConversationID: 43})
+		var unprocessable *gist.UnprocessableEntityError
+		if !errors.As(err, &unprocessable) {
+			t.Fatalf("customer link got %T: %v, want UnprocessableEntityError", err, err)
+		}
+		if unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "use_conversation" || unprocessable.Message != "Use the conversation for this customer ticket." {
+			t.Fatalf("customer link status=%d code=%#v message=%q", unprocessable.Status, unprocessable.Code, unprocessable.Message)
+		}
+
+		requests := server.Requests()
+		if len(requests) != 5 {
+			t.Fatalf("requests=%d, want 5", len(requests))
+		}
+		want := []struct {
+			method string
+			uri    string
+			body   string
+		}{
+			{http.MethodDelete, "/tickets/7/link", `{"conversation_id":42}`},
+			{http.MethodPost, "/tickets/8/link", `{"conversation_id":42}`},
+			{http.MethodPost, "/tickets/9/share", `{}`},
+			{http.MethodDelete, "/tickets/10", ""},
+			{http.MethodPost, "/tickets/11/link", `{"conversation_id":43}`},
+		}
+		for i, request := range requests {
+			if request.Method != want[i].method || request.RequestURI != want[i].uri {
+				t.Fatalf("request %d=%#v, want %s %s", i, request, want[i].method, want[i].uri)
+			}
+			if request.Header.Get("Authorization") != "Bearer api-key" {
+				t.Fatalf("request %d Authorization=%q", i, request.Header.Get("Authorization"))
+			}
+			if want[i].body == "" {
+				if request.Header.Get("Content-Type") != "" || len(request.Body) != 0 {
+					t.Fatalf("request %d sent body or content type: %#v", i, request)
+				}
+			} else {
+				contentAssertJSONBody(t, request, want[i].body)
+			}
+		}
+		if len(pause.durations()) != 0 {
+			t.Fatalf("pauses=%v, want none", pause.durations())
+		}
+	})
+
+	t.Run("429 retries on writes", func(t *testing.T) {
+		calls := []struct {
+			name   string
+			method string
+			uri    string
+			body   string
+			call   func(context.Context, *gist.Client) (map[string]any, error)
+		}{
+			{"link", http.MethodPost, "/tickets/7/link", `{"conversation_id":42}`, func(ctx context.Context, c *gist.Client) (map[string]any, error) {
+				return c.Tickets.Link(ctx, 7, gist.TicketParams{ConversationID: 42})
+			}},
+			{"unlink", http.MethodDelete, "/tickets/8/link", `{"conversation_id":42}`, func(ctx context.Context, c *gist.Client) (map[string]any, error) {
+				return c.Tickets.Unlink(ctx, 8, gist.TicketParams{ConversationID: 42})
+			}},
+			{"share", http.MethodPost, "/tickets/9/share", `{}`, func(ctx context.Context, c *gist.Client) (map[string]any, error) {
+				return c.Tickets.Share(ctx, 9)
+			}},
+			{"delete", http.MethodDelete, "/tickets/10", "", func(ctx context.Context, c *gist.Client) (map[string]any, error) {
+				return c.Tickets.Delete(ctx, 10)
+			}},
+		}
+		for _, tc := range calls {
+			t.Run(tc.name, func(t *testing.T) {
+				pause := &pauseRecorder{}
+				server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+					if index == 0 {
+						writeJSONBody(w, http.StatusTooManyRequests, `{"message":"Too many requests"}`)
+						return
+					}
+					writeJSONBody(w, http.StatusOK, `{"ticket":{"id":7}}`)
+				})
+				client := mustNewClient(t, server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+				got, err := tc.call(context.Background(), client)
+				if err != nil {
+					t.Fatalf("%s 429 retry: %v", tc.name, err)
+				}
+				if got["id"] != jsonNumber("7") {
+					t.Fatalf("%s id=%#v, want 7", tc.name, got["id"])
+				}
+				requests := server.Requests()
+				if len(requests) != 2 {
+					t.Fatalf("%s requests=%d, want 2", tc.name, len(requests))
+				}
+				for i, request := range requests {
+					if request.Method != tc.method || request.RequestURI != tc.uri {
+						t.Fatalf("%s request %d=%#v, want %s %s", tc.name, i, request, tc.method, tc.uri)
+					}
+					if tc.body == "" {
+						if request.Header.Get("Content-Type") != "" || len(request.Body) != 0 {
+							t.Fatalf("%s request %d sent body or content type: %#v", tc.name, i, request)
+						}
+					} else {
+						contentAssertJSONBody(t, request, tc.body)
+					}
+				}
+				if len(pause.durations()) != 1 {
+					t.Fatalf("%s pauses=%v, want 1", tc.name, pause.durations())
+				}
+			})
+		}
+	})
+
+	t.Run("lost write responses make one attempt with retries", func(t *testing.T) {
+		baseURL, accepts := startClosingServer(t)
+		pause := &pauseRecorder{}
+		client, err := gist.NewClient("tok", gist.WithBaseURL(baseURL), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+		ctx := context.Background()
+		calls := []struct {
+			name string
+			call func() (map[string]any, error)
+		}{
+			{
+				name: "link",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Link(ctx, 7, gist.TicketParams{ConversationID: 42})
+				},
+			},
+			{
+				name: "unlink",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Unlink(ctx, 8, gist.TicketParams{ConversationID: 42})
+				},
+			},
+			{
+				name: "share",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Share(ctx, 9)
+				},
+			},
+			{
+				name: "delete",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Delete(ctx, 10)
+				},
+			},
+		}
+		for index, tc := range calls {
+			_, err := tc.call()
+			var connErr *gist.ConnectionError
+			if !errors.As(err, &connErr) {
+				t.Fatalf("%s got %T: %v, want ConnectionError", tc.name, err, err)
+			}
+			if accepts() != index+1 {
+				t.Fatalf("%s connections=%d, want %d", tc.name, accepts(), index+1)
+			}
+		}
+		if len(pause.durations()) != 0 {
+			t.Fatalf("pauses=%v, want none", pause.durations())
+		}
+	})
+
+	t.Run("503 writes make one attempt with retries", func(t *testing.T) {
+		pause := &pauseRecorder{}
+		server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+			writeJSONBody(w, http.StatusServiceUnavailable, `{"status":"error","errors":"Unavailable"}`)
+		})
+		client := mustNewClient(t, server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+		ctx := context.Background()
+		calls := []struct {
+			name string
+			call func() (map[string]any, error)
+		}{
+			{
+				name: "link",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Link(ctx, 7, gist.TicketParams{ConversationID: 42})
+				},
+			},
+			{
+				name: "unlink",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Unlink(ctx, 8, gist.TicketParams{ConversationID: 42})
+				},
+			},
+			{
+				name: "share",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Share(ctx, 9)
+				},
+			},
+			{
+				name: "delete",
+				call: func() (map[string]any, error) {
+					return client.Tickets.Delete(ctx, 10)
+				},
+			},
+		}
+		for index, tc := range calls {
+			_, err := tc.call()
+			var serverErr *gist.ServerError
+			if !errors.As(err, &serverErr) {
+				t.Fatalf("%s got %T: %v, want ServerError", tc.name, err, err)
+			}
+			if serverErr.Status != http.StatusServiceUnavailable || serverErr.Message != "Unavailable" {
+				t.Fatalf("%s status=%d message=%q", tc.name, serverErr.Status, serverErr.Message)
+			}
+			if server.Count() != index+1 {
+				t.Fatalf("%s requests=%d, want %d", tc.name, server.Count(), index+1)
+			}
+		}
+		requests := server.Requests()
+		wantMethods := []string{http.MethodPost, http.MethodDelete, http.MethodPost, http.MethodDelete}
+		wantURIs := []string{"/tickets/7/link", "/tickets/8/link", "/tickets/9/share", "/tickets/10"}
+		for i, request := range requests {
+			if request.Method != wantMethods[i] || request.RequestURI != wantURIs[i] {
+				t.Fatalf("request %d=%#v, want %s %s", i, request, wantMethods[i], wantURIs[i])
+			}
+		}
+		if len(pause.durations()) != 0 {
+			t.Fatalf("pauses=%v, want none", pause.durations())
+		}
+	})
 }
 
 func TestTicketPrivateActivityFailuresAndTransport(t *testing.T) {

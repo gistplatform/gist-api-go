@@ -548,6 +548,117 @@ func ExampleTickets_ChangeStatus() {
 	// Output: snoozed 1800000000
 }
 
+func ExampleTickets_Link() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/tickets/7/link" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		from, ok := body["from"].(map[string]any)
+		if body["conversation_id"] != json.Number("42") || !ok || from["type"] != "bot" {
+			http.Error(w, "unexpected link body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ticket":{"id":7,"linked_conversation_id":42}}`)
+	})
+	defer closeServer()
+
+	ticket, err := client.Tickets.Link(context.Background(), 7, gist.TicketParams{
+		ConversationID: 42,
+		From:           map[string]any{"type": "bot"},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["id"], ticket["linked_conversation_id"])
+	// Output: 7 42
+}
+
+func ExampleTickets_Unlink() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/tickets/7/link" || r.URL.RawQuery != "" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["conversation_id"] != json.Number("42") || body["teammate_id"] != json.Number("5") {
+			http.Error(w, "unexpected unlink body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ticket":{"id":7,"linked_conversation_id":null}}`)
+	})
+	defer closeServer()
+
+	ticket, err := client.Tickets.Unlink(context.Background(), 7, gist.TicketParams{
+		ConversationID: 42,
+		TeammateID:     5,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["id"], ticket["linked_conversation_id"])
+	// Output: 7 <nil>
+}
+
+func ExampleTickets_Share() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/tickets/8/share" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(body) != 0 {
+			http.Error(w, "expected empty actor attrs", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ticket":{"id":8,"shared":true}}`)
+	})
+	defer closeServer()
+
+	// Ticket 8 is a distinct pre-linked ticket; share never reuses an unlinked ticket.
+	ticket, err := client.Tickets.Share(context.Background(), 8)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["id"], ticket["shared"])
+	// Output: 8 true
+}
+
+func ExampleTickets_Delete() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/tickets/10" || r.URL.RawQuery != "" || r.Header.Get("Content-Type") != "" || r.ContentLength > 0 {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ticket":{"id":10,"title":"Deleted"}}`)
+	})
+	defer closeServer()
+
+	ticket, err := client.Tickets.Delete(context.Background(), 10)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["id"], ticket["title"])
+	// Output: 10 Deleted
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

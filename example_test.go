@@ -857,6 +857,104 @@ func ExampleIdeas_ChangeStatus() {
 	// Output: Idea open → in_progress, post planned → planned. Apply? [y/N] 42 in_progress
 }
 
+func ExampleIdeaIssues_List() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/ideas/42/issues" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"issues":[{"id":7,"provider":"linear","identifier":"ENG-7","title":"Export reports"}],"providers":[{"provider":"app-27","name":"Acme Issues","revision":"r1"}],"github_destination":{"repository":"acme/widgets","repository_id":"33","visibility":"private"}}`)
+	})
+	defer closeServer()
+
+	result, err := client.IdeaIssues.List(context.Background(), 42)
+	if err != nil {
+		panic(err)
+	}
+	issues, _ := result["issues"].([]any)
+	first, _ := issues[0].(map[string]any)
+	github, _ := result["github_destination"].(map[string]any)
+	fmt.Println(len(issues), first["provider"], first["identifier"], github["repository"])
+	// Output: 1 linear ENG-7 acme/widgets
+}
+
+func ExampleIdeaIssues_Search() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/ideas/42/issues/search" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["provider"] != "app-27" || body["query"] != "Export report" || len(body) != 2 {
+			http.Error(w, "unexpected search body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"issues":[{"external_id":"ext-7","identifier":"ENG-7","title":"Export report"}]}`)
+	})
+	defer closeServer()
+
+	result, err := client.IdeaIssues.Search(context.Background(), 42, gist.IdeaIssueSearchParams{
+		Provider: "app-27",
+		Query:    "Export report",
+	})
+	if err != nil {
+		panic(err)
+	}
+	issues, _ := result["issues"].([]any)
+	first, _ := issues[0].(map[string]any)
+	fmt.Println(len(issues), first["external_id"], first["identifier"])
+	// Output: 1 ext-7 ENG-7
+}
+
+func ExampleIdeaIssues_Create() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/ideas/42/issues" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		switch {
+		case body["identifier"] == "ENG-7" && len(body) == 1:
+			exampleJSON(w, http.StatusOK, `{"issues":[{"id":7,"provider":"linear","identifier":"ENG-7","title":"Export reports"}],"jira_destination":{"revision":"jira-r1","required_fields":[]}}`)
+		case body["title"] == "Export reports" && body["request_id"] == "create-1" && body["confirm"] == true && body["destination"] == "linear-destination-v1" && len(body) == 4:
+			exampleJSON(w, http.StatusOK, `{"issues":[{"id":7,"provider":"linear","identifier":"ENG-7","title":"Export reports"},{"id":8,"provider":"linear","identifier":"ENG-8","title":"Export reports"}]}`)
+		default:
+			http.Error(w, "unexpected create body", http.StatusBadRequest)
+		}
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	// Link an existing Linear issue (the API's default provider).
+	linked, err := client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{Identifier: "ENG-7"})
+	if err != nil {
+		panic(err)
+	}
+	// Create a new issue only after the caller approves and supplies request_id.
+	confirmed := true
+	created, err := client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+		Title:       "Export reports",
+		RequestID:   "create-1",
+		Confirm:     &confirmed,
+		Destination: "linear-destination-v1",
+	})
+	if err != nil {
+		panic(err)
+	}
+	linkedIssues, _ := linked["issues"].([]any)
+	createdIssues, _ := created["issues"].([]any)
+	fmt.Println(len(linkedIssues), len(createdIssues))
+	// Output: 1 2
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

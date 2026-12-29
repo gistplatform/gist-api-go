@@ -105,6 +105,15 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 			_, err := client.Ideas.ChangeStatus(ctx, 42, gist.IdeaStatusParams{Status: "planned", Review: "review"})
 			return err
 		}},
+		{"idea_issues.list", func() error { _, err := client.IdeaIssues.List(ctx, 42); return err }},
+		{"idea_issues.search", func() error {
+			_, err := client.IdeaIssues.Search(ctx, 42, gist.IdeaIssueSearchParams{Provider: "app-27", Query: "Export"})
+			return err
+		}},
+		{"idea_issues.create", func() error {
+			_, err := client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{Identifier: "ENG-7"})
+			return err
+		}},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

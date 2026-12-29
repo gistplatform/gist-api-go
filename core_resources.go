@@ -83,6 +83,9 @@ type Tickets struct{ coreResource }
 // Ideas is the ideas resource.
 type Ideas struct{ coreResource }
 
+// IdeaIssues is the idea issue links resource.
+type IdeaIssues struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

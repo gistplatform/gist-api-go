@@ -1,8 +1,8 @@
 # gist-api-go
 
-A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, news, file uploads and ecommerce.
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 162 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 165 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -149,10 +149,11 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `teams`, `teammates` | Yes |
 | `ticket_types`, `ticket_states`, `tickets` (reads including `Tickets.Messages` with `read_tickets`; writes including `Tickets.AddNote`, `Tickets.Assign`, `Tickets.ChangeStatus`, `Tickets.Link`, `Tickets.Unlink`, `Tickets.Share` and `Tickets.Delete` with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
 | `ideas` (`Ideas.List` and `Ideas.Find` need `read_ideas`; `Ideas.Create` and `Ideas.Update` need `write_ideas`; `Ideas.StatusPreview` and `Ideas.ChangeStatus` need `publish_feedback`; read-only keys can list and find only) | Yes |
+| `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create` needs `write_ideas`; read-only keys can list and search) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
-For the operations in this client, read-only API keys are allowed on GET requests and on the allowlisted POST searches `Conversations.Search` (`POST /conversations/search`) and `Tickets.Search` (`POST /tickets/search`); other POST, PATCH and DELETE calls return HTTP 403 `*gist.PermissionError`. The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
+For the operations in this client, read-only API keys are allowed on GET requests and on the allowlisted POST searches `Conversations.Search` (`POST /conversations/search`), `Tickets.Search` (`POST /tickets/search`) and `IdeaIssues.Search` (`POST /ideas/:idea_id/issues/search`); other POST, PATCH and DELETE calls return HTTP 403 `*gist.PermissionError`. The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
 
 ## Contacts
 
@@ -878,6 +879,66 @@ if _, err := fmt.Scanln(&answer); err == nil && answer == "y" && ok && review !=
 
 Ideas require OAuth `read_ideas` for `List` and `Find`, `write_ideas` for `Create` and `Update`, and `publish_feedback` for `StatusPreview` and `ChangeStatus`, or a full workspace API key. Read-only API keys can list and find; their POST and PATCH writes return HTTP 403 `*gist.PermissionError`. Writes are never retried after an uncertain delivery, read timeout, reset or 5xx; 429 responses and transient GET failures follow the normal retry rules.
 
+## Idea issues
+
+```go
+// List linked issues and the provider/destination metadata (whole response, no paging).
+issues := must(client.IdeaIssues.List(ctx, 42))
+fmt.Println(issues["issues"], issues["providers"], issues["github_destination"], issues["jira_destination"])
+
+// Search a connected external provider (read-only keys allowed; one POST, no paging).
+found := must(client.IdeaIssues.Search(ctx, 42, gist.IdeaIssueSearchParams{
+	Provider: "app-27",
+	Query:    "Export reports",
+}))
+fmt.Println(found["issues"])
+
+// Alternative: link an existing Linear issue (the API's default provider).
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{Identifier: "ENG-7"}))
+
+// Alternative: link a GitHub issue with its optional connection revision.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "github", Identifier: "#8", GitHubRevision: "gh-revision",
+}))
+
+// Alternative: link Jira or an external issue; confirm and revision are caller inputs.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "jira", Identifier: "ENG-7", JiraRevision: "jira-revision", Confirm: ptr(true),
+}))
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "app-27", Identifier: "stable-id", ProviderRevision: "provider-revision", Confirm: ptr(true),
+}))
+
+// Alternative: create a Linear issue. Only call after the caller approves and
+// only with the caller's request_id, destination and explicit confirmation.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Title: "Export reports", RequestID: "create-1", Confirm: ptr(true),
+	Destination: "linear-destination-v1", ProjectsDeveloperAppID: 9,
+}))
+
+// Alternative: create a GitHub issue using the strings from github_destination.
+github := issues["github_destination"].(map[string]any)
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "github", Title: "Export reports", RequestID: "gh-1", Confirm: ptr(true),
+	Repository: github["repository"].(string), RepositoryID: github["repository_id"].(string),
+	Visibility: github["visibility"].(string),
+}))
+
+// Alternative: create a Jira issue. fields maps field IDs to scalar strings or numbers.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "jira", Title: "Export reports", RequestID: "jira-1", Confirm: ptr(true),
+	JiraRevision: "jira-revision", Fields: map[string]any{"priority": "3", "customfield_1": 2.5},
+}))
+
+// Alternative: create an external provider (app-N) issue.
+must(client.IdeaIssues.Create(ctx, 42, gist.IdeaIssueParams{
+	Provider: "app-27", Title: "Export reports", RequestID: "app-1", Confirm: ptr(true),
+	ProviderRevision: "provider-revision",
+}))
+```
+
+`IdeaIssues.List` sends `GET /ideas/:idea_id/issues` and `IdeaIssues.Search` sends `POST /ideas/:idea_id/issues/search`; both require OAuth `read_ideas` or a workspace API key, and read-only API keys can list and search. `IdeaIssues.Create` sends `POST /ideas/:idea_id/issues` to link an existing issue or create a new one and requires OAuth `write_ideas` or a full workspace API key (read-only keys get HTTP 403 `*gist.PermissionError`). All three validate `idea_id` locally before any request and return the complete response body as a `map[string]any` validated by the `issues` marker without unwrapping or paging: `issues`, `providers`, `github_destination`, `jira_destination` and unknown keys are preserved. There is no `Page` or `NextPage`. `IdeaIssueSearchParams` carries `Provider` (external `app-N`), `Query` and `Extra`; `IdeaIssueParams` carries `Provider` (the server defaults to `linear`), `ProjectsDeveloperAppID`, `Identifier`, `Title`, `RequestID`, `Confirm` (`*bool`, so explicit false is sent), `Destination`, `GitHubRevision`, `Repository`, `RepositoryID`, `Visibility`, `JiraRevision`, `Fields`, `ProviderRevision` and `Extra`, which passes other keys through literally. Caller inputs are never generated or inferred: creating an issue requires the caller's `request_id` and `confirm: true`; Jira and external links require `confirm: true` and their current revision; GitHub creation uses the exact `repository`, `repository_id` and `visibility` strings returned in `github_destination`; Jira creation requires `jira_revision` and maps `fields` to scalar string or number values. Stale revisions, changed destinations or connections and reused request IDs with a different payload return plain `*gist.APIError` with status 409 and code `not_valid`; missing permission returns HTTP 403 `*gist.PermissionError`, a hidden workspace or unregistered provider returns HTTP 404 `*gist.NotFoundError`, validation returns HTTP 422 `*gist.UnprocessableEntityError` (and HTTP 200 error bodies missing the `issues` marker raise it with status 200), and provider outages return HTTP 503 `*gist.ServerError`. The list GET follows the normal GET retry rules; the search POST and create POST are never retried after an uncertain delivery, read timeout, reset or 5xx, while 429 responses remain retryable.
+
 ## Assets
 
 ```go
@@ -1171,7 +1232,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (162 operations and 506 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (165 operations and 512 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

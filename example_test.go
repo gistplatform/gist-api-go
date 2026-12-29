@@ -263,6 +263,46 @@ func ExampleConversations_Search() {
 	// Output: 101 102
 }
 
+func ExampleTickets_Search() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/tickets/search" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		filter, ok := body["filter_query"].([]any)
+		if !ok || len(filter) != 1 {
+			http.Error(w, "expected filter_query criteria", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			exampleJSON(w, http.StatusOK, `{"tickets":[{"id":8}],"pages":{}}`)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"tickets":[{"id":7}],"pages":{"next":"/tickets/search?page=2"}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+	criteria := []map[string]any{
+		{"criteria": []map[string]any{{"key": "kind", "operator": "=", "value": "internal"}}},
+	}
+
+	page, err := client.Tickets.Search(ctx, criteria, gist.TicketSearchParams{PerPage: 1})
+	if err != nil {
+		panic(err)
+	}
+	next, err := page.NextPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.At(0)["id"], next.At(0)["id"])
+	// Output: 7 8
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

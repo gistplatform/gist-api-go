@@ -49,6 +49,7 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 		{"ticket_states.list", func() error { _, err := client.TicketStates.List(ctx); return err }},
 		{"tickets.list", func() error { _, err := client.Tickets.List(ctx); return err }},
 		{"tickets.find", func() error { _, err := client.Tickets.Find(ctx, 7); return err }},
+		{"tickets.search", func() error { _, err := client.Tickets.Search(ctx, nil); return err }},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

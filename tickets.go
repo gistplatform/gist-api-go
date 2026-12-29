@@ -1,6 +1,9 @@
 package gist
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 // TicketTypeListParams are query options for TicketTypes.List. Explicit typed
 // fields override Extra entries; nil Extra values are omitted.
@@ -27,6 +30,21 @@ type TicketListParams struct {
 	OrderBy       string
 	Order         string
 	StartingAfter string
+	Extra         Extra
+}
+
+// TicketSearchParams are query options for Tickets.Search. Explicit typed
+// fields override Extra entries; nil Extra values are omitted. CreatedSince
+// and UpdatedSince are Unix timestamps in integer seconds.
+type TicketSearchParams struct {
+	Page          int
+	PerPage       int
+	Sort          string
+	OrderBy       string
+	Order         string
+	StartingAfter string
+	CreatedSince  int64
+	UpdatedSince  int64
 	Extra         Extra
 }
 
@@ -120,6 +138,61 @@ func (t *Tickets) List(ctx context.Context, params ...TicketListParams) (*Page, 
 		method: "GET",
 		path:   "/tickets",
 		query:  ticketListQuery(options),
+	}
+	return t.transport.listRequest(ctx, spec, "tickets")
+}
+
+func ticketSearchQuery(options TicketSearchParams) map[string]any {
+	typed := make(map[string]any)
+	if options.Page != 0 {
+		typed["page"] = options.Page
+	}
+	if options.PerPage != 0 {
+		typed["per_page"] = options.PerPage
+	}
+	if options.Sort != "" {
+		typed["sort"] = options.Sort
+	}
+	if options.OrderBy != "" {
+		typed["order_by"] = options.OrderBy
+	}
+	if options.Order != "" {
+		typed["order"] = options.Order
+	}
+	if options.StartingAfter != "" {
+		typed["starting_after"] = options.StartingAfter
+	}
+	if options.CreatedSince != 0 {
+		typed["created_since"] = options.CreatedSince
+	}
+	if options.UpdatedSince != 0 {
+		typed["updated_since"] = options.UpdatedSince
+	}
+	return mergeExtra(options.Extra, typed, nil)
+}
+
+// Search calls POST /tickets/search and returns one Page of tickets. The JSON
+// body always contains filter_query, with a nil filter query sent as an empty
+// array. The original body snapshot is re-POSTed to pages.next links by
+// NextPage and Pager, preserving query filters and opaque cursor suffixes.
+func (t *Tickets) Search(ctx context.Context, filterQuery any, params ...TicketSearchParams) (*Page, error) {
+	var options TicketSearchParams
+	if len(params) > 0 {
+		options = params[0]
+	}
+	if isNilValue(filterQuery) {
+		filterQuery = []any{}
+	}
+	bodyJSON, err := json.Marshal(map[string]any{"filter_query": filterQuery})
+	if err != nil {
+		return nil, &ArgumentError{Message: "filter_query must be JSON serializable"}
+	}
+	spec := requestSpec{
+		method:   "POST",
+		path:     "/tickets/search",
+		query:    ticketSearchQuery(options),
+		bodyJSON: bodyJSON,
+		hasBody:  true,
 	}
 	return t.transport.listRequest(ctx, spec, "tickets")
 }

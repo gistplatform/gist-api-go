@@ -2,7 +2,7 @@
 
 A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 144 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 145 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -147,11 +147,11 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.list` | Yes |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
-| `ticket_types`, `ticket_states`, `tickets` (reads) | Yes, with `read_tickets` |
+| `ticket_types`, `ticket_states`, `tickets` (including `search`) | Yes, with `read_tickets` |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
-Read-only API keys allow GET requests and `conversations.search` (`POST /conversations/search`); any other write returns HTTP 403 `*gist.PermissionError`. The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
+For the operations in this client, read-only API keys are allowed on GET requests and on the allowlisted POST searches `Conversations.Search` (`POST /conversations/search`) and `Tickets.Search` (`POST /tickets/search`); other POST, PATCH and DELETE calls return HTTP 403 `*gist.PermissionError`. The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
 
 ## Contacts
 
@@ -259,7 +259,7 @@ must(client.Conversations.Tag(ctx, id, gist.ConversationParams{MessageID: 500, T
 must(client.Conversations.Untag(ctx, id, gist.ConversationParams{MessageID: 500, TagID: 12}))
 ```
 
-Use literal map key `"from"` for sender and actor maps; there is no reserved-key alias in Go. `Conversations.Unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's input. `Conversations.Untag` sends a `DELETE` with a JSON body and `Content-Type: application/json`. `Conversations.Update` accepts `State`, `Status`, `SnoozeUntil`, `Title`, `CustomProperties`, `TeammateID`, `Email`, `Type` and `Extra`; include an actor teammate or bot when changing state. `Conversations.Search` is the only write-shaped operation allowed for read-only API keys.
+Use literal map key `"from"` for sender and actor maps; there is no reserved-key alias in Go. `Conversations.Unassign` forces `assignee_id` to JSON `null` even if the caller supplied a value, without mutating the caller's input. `Conversations.Untag` sends a `DELETE` with a JSON body and `Content-Type: application/json`. `Conversations.Update` accepts `State`, `Status`, `SnoozeUntil`, `Title`, `CustomProperties`, `TeammateID`, `Email`, `Type` and `Extra`; include an actor teammate or bot when changing state. `Conversations.Search` and `Tickets.Search` are POST searches allowed for read-only API keys.
 
 ### Search
 
@@ -702,9 +702,36 @@ if next != nil {
 	fmt.Println(next.Items)
 }
 ticket := must(client.Tickets.Find(ctx, 7))
+
+// Search with nested criteria; paging and time filters are query options.
+criteria := []map[string]any{
+	{"criteria": []map[string]any{
+		{"key": "kind", "operator": "=", "value": "internal"},
+		{"key": "title", "operator": "~", "value": "refund"},
+	}},
+}
+found := must(client.Tickets.Search(ctx, criteria, gist.TicketSearchParams{
+	Page:         1,
+	PerPage:      10,
+	OrderBy:      "updated_at",
+	Order:        "asc",
+	CreatedSince: 1_735_000_000,
+	UpdatedSince: 1_735_000_100,
+}))
+for _, foundTicket := range found.Items {
+	fmt.Println(foundTicket["id"], foundTicket["title"])
+}
+if found.HasNextPage() {
+	nextFound := must(found.NextPage(ctx))
+	fmt.Println(len(nextFound.Items))
+}
+emptySearch := must(client.Tickets.Search(ctx, nil))
+fmt.Println(emptySearch.Empty())
 ```
 
-`TicketTypes.List` and `TicketStates.List` send `GET /ticket_types` and `GET /ticket_states` and return a `*gist.Page` whose records come from `ticket_types` or `ticket_states`, with empty `Pages` and no next page. `TicketTypeListParams.Archived: true` sends `archived=true` and selects archived types only; false or omitted selects active types. `TicketTypes.Find` needs `Archived: true` to find an archived type and otherwise returns `*gist.NotFoundError`. `TicketStates.List` always includes archived states. `Tickets.List` sends `GET /tickets` with `Kind` (`customer` or `internal`), `Page`, `PerPage` (default 50, maximum 150), `OrderBy` (`updated_at` or `created_at`), `Sort` (the `sort` alias; the server prefers it when both are sent), `Order` (`asc` or `desc`) and the opaque `StartingAfter` cursor; records come from `tickets` and metadata from `pages`. An empty result returns `{"tickets":{}}`, which becomes an empty `*gist.Page` with no next page. `NextPage` follows `pages.next` unchanged, preserving filters and opaque cursor suffixes such as `.bound` for ascending `updated_at`, and stops after an empty final page. `TicketTypes.Find` and `Tickets.Find` unwrap the `ticket_type` and `ticket` envelopes and return the complete record. Invalid kind or pagination values return HTTP 400 `*gist.BadRequestError`; missing, foreign or unavailable tickets return HTTP 404 `*gist.NotFoundError`. Ticket reads work with OAuth tokens carrying `read_tickets` or any API key with read access. Ticket search and write methods are not included yet.
+`TicketTypes.List` and `TicketStates.List` send `GET /ticket_types` and `GET /ticket_states` and return a `*gist.Page` whose records come from `ticket_types` or `ticket_states`, with empty `Pages` and no next page. `TicketTypeListParams.Archived: true` sends `archived=true` and selects archived types only; false or omitted selects active types. `TicketTypes.Find` needs `Archived: true` to find an archived type and otherwise returns `*gist.NotFoundError`. `TicketStates.List` always includes archived states. `Tickets.List` sends `GET /tickets` with `Kind` (`customer` or `internal`), `Page`, `PerPage` (default 50, maximum 150), `OrderBy` (`updated_at` or `created_at`), `Sort` (the `sort` alias; the server prefers it when both are sent), `Order` (`asc` or `desc`) and the opaque `StartingAfter` cursor; records come from `tickets` and metadata from `pages`. An empty result returns `{"tickets":{}}`, which becomes an empty `*gist.Page` with no next page. `NextPage` follows `pages.next` unchanged, preserving filters and opaque cursor suffixes such as `.bound` for ascending `updated_at`, and stops after an empty final page. `TicketTypes.Find` and `Tickets.Find` unwrap the `ticket_type` and `ticket` envelopes and return the complete record.
+
+`Tickets.Search(ctx, filterQuery, params...)` sends `POST /tickets/search` with a JSON body that always contains `filter_query`; a nil `filterQuery` becomes `[]`, and the body is snapshotted so caller mutations after the call do not change later pages. Paging and time options (`Page`, `PerPage` maximum 150, `Order`, `OrderBy`, `Sort`, `StartingAfter`, `CreatedSince`, `UpdatedSince`, `Extra`) go in the query string, and `created_since` and `updated_since` are Unix timestamps in integer seconds. `NextPage` and `Pager` re-POST the exact original body to the link's path and query, never GET, preserving query filters and opaque cursor suffixes such as `.bound`; lazy paging stops when a next link repeats, and an empty `{"tickets":{}}` response ends iteration. POST search is not retried after a 503. Invalid filter_query, pagination, cursor or time filters return HTTP 400 `*gist.BadRequestError`; missing, foreign or unavailable tickets return HTTP 404 `*gist.NotFoundError`. Ticket endpoints require OAuth `read_tickets` or a workspace API key; `Tickets.Search` is allowlisted for read-only API keys. Ticket writes are not included yet.
 
 ## Assets
 
@@ -838,7 +865,7 @@ The workspace comes from the authenticated credential; there is no public worksp
 
 ## Pagination
 
-List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds the object records. The typed pager iterates those objects. Use `Page.RawRecords()` for a shallow copy of the complete records array, including any unexpected scalar or null entries. `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `TicketTypes.List`, `TicketStates.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}`) produces an empty page.
+List methods return a `*gist.Page`, which wraps the records from **one page**. `Page.Items` is `[]map[string]any` and holds the object records. The typed pager iterates those objects. Use `Page.RawRecords()` for a shallow copy of the complete records array, including any unexpected scalar or null entries. `Page.Pages` holds pagination metadata from the response (`pages`, falling back to `page`, otherwise an empty map). Unpaginated endpoints still return a `*Page` with empty `Pages` and `HasNextPage() == false`: `SubscriptionTypes.List`, `Teams.List`, `Teammates.List`, `CompanyProperties.List`, `Contacts.Companies` (at most one company), `Pipelines.List`, `Stages.List`, `TicketTypes.List`, `TicketStates.List`, `NewsCenters.List` and `Ecommerce.Stores.List`. A missing or non-array records value (including `conversations: {}` or `tickets: {}`) produces an empty page.
 
 A page supports local access without I/O: `Len()`, `Empty()`, `At(index)`, `Records()` (a slice copy), `Items`, `Pages`, `HasNextPage()`, explicit `NextPage(ctx)`, and lazy pagers `Pager().Next(ctx)` (Go 1.22+) and `Page.All(ctx)`/`Pager().All(ctx)` (Go 1.23+).
 
@@ -916,7 +943,7 @@ for {
 }
 ```
 
-`NextPage` and lazy paging also work for conversations because they follow `pages["next"]`, which already carries the cursor and filters. Invalid or mismatched cursor queries return HTTP 400 `*gist.BadRequestError` with the server message. `Conversations.Search` preserves its POST body across pages; see [Search](#search). `Articles.Search` drops filters from server links; see the workaround under [Articles and collections](#articles-and-collections).
+`NextPage` and lazy paging also work for conversations because they follow `pages["next"]`, which already carries the cursor and filters. Invalid or mismatched cursor queries return HTTP 400 `*gist.BadRequestError` with the server message. `Conversations.Search` preserves its POST body across pages; see [Search](#search). `Tickets.Search` does the same; see [Tickets](#tickets). `Articles.Search` drops filters from server links; see the workaround under [Articles and collections](#articles-and-collections).
 
 ## Errors
 
@@ -929,7 +956,7 @@ API and transport failures implement `error` and match the base `*gist.Error` th
 | `*gist.APIError` | any non-2xx | Base API error; other statuses including 409, 413 and 3xx return it directly. Fields: `Status int`, `Headers map[string][]string` (lowercase names, all values preserved), `Body string` (raw response body), `Errors []map[string]any` (only object entries), `Code any`, `Message string`. |
 | `*gist.BadRequestError` | 400 | Wraps `*APIError` via `Unwrap`. |
 | `*gist.AuthenticationError` | 401 | Invalid token, or an OAuth token on a resource it cannot access. |
-| `*gist.PermissionError` | 403 | Also returned when a read-only API key attempts a write other than `conversations.search`. |
+| `*gist.PermissionError` | 403 | Also returned when a read-only API key calls an operation outside the GET and allowlisted-search operations. |
 | `*gist.NotFoundError` | 404 | |
 | `*gist.UnprocessableEntityError` | 422, or 2xx with `errors` | Also returned when the API answers 2xx with an `errors` body instead of the expected record, list key or whole-body marker (`Status` stays the real status, usually 200). |
 | `*gist.RateLimitError` | 429 | Adds `Limit *int` and `ResetAt *time.Time` parsed from lowercase `x-ratelimit-limit` and `x-ratelimit-reset`; invalid or absent values are nil. `ResetAt` is UTC. |
@@ -999,7 +1026,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (144 operations and 470 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (145 operations and 472 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

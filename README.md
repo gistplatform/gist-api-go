@@ -767,7 +767,7 @@ updated := must(client.Tickets.Update(ctx, 7, gist.TicketParams{
 fmt.Println(customerTicket["id"], internalTicket["id"], noTeamTicket["id"], converted["id"], updated["id"])
 
 // Read a ticket's private notes, add a note, assign or unassign it and change
-// its status.
+// its status. Import "time" for the snooze timestamp.
 notes := must(client.Tickets.Messages(ctx, 7, gist.TicketMessagesParams{
 	PerPage: 50, OrderBy: "updated_at", Order: "asc",
 }))
@@ -788,7 +788,7 @@ unassigned := must(client.Tickets.Assign(ctx, 7, gist.TicketParams{
 	Extra: gist.Extra{"assignee_id": nil},
 }))
 snoozed := must(client.Tickets.ChangeStatus(ctx, 7, gist.TicketParams{
-	State: "snoozed", SnoozeUntil: 1_800_000_000, Email: "ada@example.com",
+	State: "snoozed", SnoozeUntil: time.Now().Add(time.Hour).Unix(), Email: "ada@example.com",
 }))
 fmt.Println(note["id"], assigned["team_assigned_id"], unassigned["team_assigned_id"], snoozed["state"], snoozed["snoozed_until"])
 ```

@@ -406,6 +406,148 @@ func ExampleTickets_Update() {
 	// Output: 7 Recount
 }
 
+func ExampleTickets_Messages() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/tickets/7/messages" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("per_page") != "1" || r.URL.Query().Get("order_by") != "updated_at" || r.URL.Query().Get("order") != "asc" {
+			http.Error(w, "unexpected query", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			exampleJSON(w, http.StatusOK, `{"messages":[{"id":22}],"pages":{}}`)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"messages":[{"id":21}],"pages":{"next":"/tickets/7/messages?order=asc&order_by=updated_at&page=2&per_page=1"}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	page, err := client.Tickets.Messages(ctx, 7, gist.TicketMessagesParams{
+		PerPage: 1,
+		OrderBy: "updated_at",
+		Order:   "asc",
+	})
+	if err != nil {
+		panic(err)
+	}
+	next, err := page.NextPage(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(page.At(0)["id"], next.At(0)["id"])
+	// Output: 21 22
+}
+
+func ExampleTickets_AddNote() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/tickets/7/messages" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["teammate_id"] == nil || body["body"] != "Stock checked" || body["message_type"] != "note" {
+			http.Error(w, "unexpected note body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"message":{"id":21,"message_type":"note","body":"Stock checked"}}`)
+	})
+	defer closeServer()
+
+	note, err := client.Tickets.AddNote(context.Background(), 7, gist.TicketParams{
+		TeammateID:  5,
+		Body:        "Stock checked",
+		MessageType: "note",
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(note["id"], note["body"])
+	// Output: 21 Stock checked
+}
+
+func ExampleTickets_Assign() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/tickets/7/assign" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["assignee_type"] == "team" {
+			if body["assignee_id"] == nil || body["assignee_type"] != "team" {
+				http.Error(w, "unexpected team assignment body", http.StatusBadRequest)
+				return
+			}
+			exampleJSON(w, http.StatusOK, `{"ticket":{"id":7,"team_assigned_id":9,"teammate_assigned_id":null}}`)
+			return
+		}
+		if value, exists := body["assignee_id"]; !exists || value != nil {
+			http.Error(w, "expected explicit null assignee_id", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ticket":{"id":7,"team_assigned_id":null,"teammate_assigned_id":null}}`)
+	})
+	defer closeServer()
+	ctx := context.Background()
+
+	assigned, err := client.Tickets.Assign(ctx, 7, gist.TicketParams{
+		AssigneeID:   9,
+		AssigneeType: "team",
+	})
+	if err != nil {
+		panic(err)
+	}
+	cleared, err := client.Tickets.Assign(ctx, 7, gist.TicketParams{
+		Extra: gist.Extra{"assignee_id": nil},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(assigned["team_assigned_id"], cleared["team_assigned_id"])
+	// Output: 9 <nil>
+}
+
+func ExampleTickets_ChangeStatus() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/tickets/7/status" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body["state"] != "snoozed" || body["email"] != "ada@example.com" || body["snooze_until"] == nil {
+			http.Error(w, "unexpected status body", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"ticket":{"id":7,"state":"snoozed","snoozed_until":1800000000}}`)
+	})
+	defer closeServer()
+
+	ticket, err := client.Tickets.ChangeStatus(context.Background(), 7, gist.TicketParams{
+		State:       "snoozed",
+		SnoozeUntil: 1800000000,
+		Email:       "ada@example.com",
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ticket["state"], ticket["snoozed_until"])
+	// Output: snoozed 1800000000
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

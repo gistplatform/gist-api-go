@@ -48,12 +48,28 @@ type TicketSearchParams struct {
 	Extra         Extra
 }
 
-// TicketParams are the open attributes for Tickets.Create, Tickets.Update and
-// Conversations.ConvertToTicket. Extra is merged first, typed fields override
-// it, and nested values are passed through literally. SkipNotifications is a
-// pointer so false is sent explicitly. Use Extra to send explicit JSON null,
-// such as {"team_assigned_id": nil} for an internal ticket with no team or
-// {"description": nil} to clear a description on update.
+// TicketMessagesParams are query options for Tickets.Messages. Explicit typed
+// fields override Extra entries; nil Extra values are omitted. Sort is sent as
+// `sort` and OrderBy as `order_by`; passing both lets the server apply `sort`
+// first.
+type TicketMessagesParams struct {
+	Page          int
+	PerPage       int
+	Sort          string
+	OrderBy       string
+	Order         string
+	StartingAfter string
+	Extra         Extra
+}
+
+// TicketParams are the open attributes for Tickets.Create, Tickets.Update,
+// Conversations.ConvertToTicket, Tickets.AddNote, Tickets.Assign and
+// Tickets.ChangeStatus. Extra is merged first, typed fields override it, and
+// nested values are passed through literally. SkipNotifications is a pointer
+// so false is sent explicitly. Use Extra to send explicit JSON null, such as
+// {"team_assigned_id": nil} for an internal ticket with no team,
+// {"description": nil} to clear a description on update or
+// {"assignee_id": nil} to clear a ticket assignment.
 type TicketParams struct {
 	TicketTypeID       any
 	TicketStateID      any
@@ -64,9 +80,15 @@ type TicketParams struct {
 	SkipNotifications  *bool
 	Contact            map[string]any
 	Message            map[string]any
+	Body               string
+	MessageType        string
 	ConversationID     any
 	TeamAssignedID     any
 	TeammateAssignedID any
+	AssigneeID         any
+	AssigneeType       string
+	State              string
+	SnoozeUntil        int64
 	TeammateID         any
 	Email              string
 	From               map[string]any
@@ -84,9 +106,17 @@ func ticketBody(params TicketParams) map[string]any {
 	contentSetBool(typed, "skip_notifications", params.SkipNotifications)
 	contentSetMap(typed, "contact", params.Contact)
 	contentSetMap(typed, "message", params.Message)
+	crmAddString(typed, "body", params.Body)
+	crmAddString(typed, "message_type", params.MessageType)
 	contentSetAny(typed, "conversation_id", params.ConversationID)
 	contentSetAny(typed, "team_assigned_id", params.TeamAssignedID)
 	contentSetAny(typed, "teammate_assigned_id", params.TeammateAssignedID)
+	contentSetAny(typed, "assignee_id", params.AssigneeID)
+	crmAddString(typed, "assignee_type", params.AssigneeType)
+	crmAddString(typed, "state", params.State)
+	if params.SnoozeUntil != 0 {
+		typed["snooze_until"] = params.SnoozeUntil
+	}
 	contentSetAny(typed, "teammate_id", params.TeammateID)
 	crmAddString(typed, "email", params.Email)
 	contentSetMap(typed, "from", params.From)
@@ -268,6 +298,87 @@ func (t *Tickets) Update(ctx context.Context, id any, params TicketParams) (map[
 		return nil, err
 	}
 	return t.writeObject(ctx, "PATCH", path, ticketBody(params), "ticket", true)
+}
+
+func ticketMessagesQuery(options TicketMessagesParams) map[string]any {
+	typed := make(map[string]any)
+	if options.Page != 0 {
+		typed["page"] = options.Page
+	}
+	if options.PerPage != 0 {
+		typed["per_page"] = options.PerPage
+	}
+	if options.Sort != "" {
+		typed["sort"] = options.Sort
+	}
+	if options.OrderBy != "" {
+		typed["order_by"] = options.OrderBy
+	}
+	if options.Order != "" {
+		typed["order"] = options.Order
+	}
+	if options.StartingAfter != "" {
+		typed["starting_after"] = options.StartingAfter
+	}
+	return mergeExtra(options.Extra, typed, nil)
+}
+
+// Messages calls GET /tickets/:ticket_id/messages and returns one Page of
+// private notes. The server uses numbered pages or opaque starting_after
+// cursors and returns {"messages":[],"pages":{}} for an empty result; NextPage
+// follows pages.next unchanged. Customer tickets return HTTP 422
+// use_conversation from the server.
+func (t *Tickets) Messages(ctx context.Context, ticketID any, params ...TicketMessagesParams) (*Page, error) {
+	path, err := requirePath("/tickets", pathID{name: "ticket_id", value: ticketID})
+	if err != nil {
+		return nil, err
+	}
+	var options TicketMessagesParams
+	if len(params) > 0 {
+		options = params[0]
+	}
+	spec := requestSpec{
+		method: "GET",
+		path:   path + "/messages",
+		query:  ticketMessagesQuery(options),
+	}
+	return t.transport.listRequest(ctx, spec, "messages")
+}
+
+// AddNote calls POST /tickets/:ticket_id/messages and returns the unwrapped
+// message envelope. Body, optional MessageType (note) and an actor via From,
+// TeammateID or Email are sent as JSON. It never posts to the customer
+// conversation and is never retried after an uncertain delivery.
+func (t *Tickets) AddNote(ctx context.Context, ticketID any, params TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "ticket_id", value: ticketID})
+	if err != nil {
+		return nil, err
+	}
+	return t.writeObject(ctx, "POST", path+"/messages", ticketBody(params), "message", true)
+}
+
+// Assign calls PATCH /tickets/:ticket_id/assign and returns the unwrapped
+// ticket envelope. AssigneeType "team" assigns a team; use Extra with a nil
+// assignee_id for explicit null unassignment. Writes are never retried after
+// an uncertain delivery.
+func (t *Tickets) Assign(ctx context.Context, ticketID any, params TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "ticket_id", value: ticketID})
+	if err != nil {
+		return nil, err
+	}
+	return t.writeObject(ctx, "PATCH", path+"/assign", ticketBody(params), "ticket", true)
+}
+
+// ChangeStatus calls PATCH /tickets/:ticket_id/status and returns the unwrapped
+// ticket envelope. State is open, closed or snoozed and SnoozeUntil is a Unix
+// timestamp required with snoozed. Writes are never retried after an uncertain
+// delivery.
+func (t *Tickets) ChangeStatus(ctx context.Context, ticketID any, params TicketParams) (map[string]any, error) {
+	path, err := requirePath("/tickets", pathID{name: "ticket_id", value: ticketID})
+	if err != nil {
+		return nil, err
+	}
+	return t.writeObject(ctx, "PATCH", path+"/status", ticketBody(params), "ticket", true)
 }
 
 // ConvertToTicket calls POST /conversations/:conversation_id/convert and

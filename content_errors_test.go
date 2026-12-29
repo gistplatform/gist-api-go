@@ -64,6 +64,19 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 			_, err := client.Tickets.Update(ctx, 7, gist.TicketParams{Title: "Recount"})
 			return err
 		}},
+		{"tickets.messages", func() error { _, err := client.Tickets.Messages(ctx, 7); return err }},
+		{"tickets.add_note", func() error {
+			_, err := client.Tickets.AddNote(ctx, 7, gist.TicketParams{TeammateID: 5, Body: "Note"})
+			return err
+		}},
+		{"tickets.assign", func() error {
+			_, err := client.Tickets.Assign(ctx, 7, gist.TicketParams{AssigneeID: 5})
+			return err
+		}},
+		{"tickets.change_status", func() error {
+			_, err := client.Tickets.ChangeStatus(ctx, 7, gist.TicketParams{State: "closed"})
+			return err
+		}},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

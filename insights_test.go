@@ -3,6 +3,7 @@ package gist_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -538,6 +539,483 @@ func TestRES396(t *testing.T) {
 	}
 }
 
+func TestRES397(t *testing.T) {
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		writeJSONBody(w, http.StatusOK, `{"extraction":{"status":"queued"}}`)
+	})
+	client := mustNewClient(t, server.URL())
+	confirm := true
+	attrs := gist.InsightExtractionParams{
+		RequestID: "interview-42",
+		Confirm:   &confirm,
+		Messages: []map[string]any{
+			{"from": "teammate", "text": "We export every Friday."},
+			{"from": "customer", "text": "Need a calendar for me@example.org"},
+			{"from": "assistant", "text": "I can share a sample."},
+		},
+	}
+	original := gist.InsightExtractionParams{
+		RequestID: "interview-42",
+		Confirm:   contentBool(true),
+		Messages: []map[string]any{
+			{"from": "teammate", "text": "We export every Friday."},
+			{"from": "customer", "text": "Need a calendar for me@example.org"},
+			{"from": "assistant", "text": "I can share a sample."},
+		},
+	}
+	result, err := client.Insights.Extract(context.Background(), attrs)
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	assertMapJSON(t, result, `{"status":"queued"}`)
+	assertEqual(t, attrs, original)
+	request := contentSingleRequest(t, server)
+	if request.Method != http.MethodPost || request.RequestURI != "/insights/extractions" {
+		t.Fatalf("request=%#v", request)
+	}
+	if request.Header.Get("Authorization") != "Bearer tok" {
+		t.Fatalf("Authorization=%q", request.Header.Get("Authorization"))
+	}
+	contentAssertJSONBody(t, request, `{"request_id":"interview-42","confirm":true,"messages":[{"from":"teammate","text":"We export every Friday."},{"from":"customer","text":"Need a calendar for me@example.org"},{"from":"assistant","text":"I can share a sample."}]}`)
+	body := insightBodyMap(t, request)
+	if len(body) != 3 || body["request_id"] != "interview-42" || body["confirm"] != true {
+		t.Fatalf("body=%#v, want exact request_id, confirm true and messages", body)
+	}
+	messages, ok := body["messages"].([]any)
+	if !ok || len(messages) != 3 {
+		t.Fatalf("messages=%#v, want 3 ordered messages", body["messages"])
+	}
+	for index, want := range []struct{ from, text string }{
+		{"teammate", "We export every Friday."},
+		{"customer", "Need a calendar for me@example.org"},
+		{"assistant", "I can share a sample."},
+	} {
+		message, ok := messages[index].(map[string]any)
+		if !ok || message["from"] != want.from || message["text"] != want.text || len(message) != 2 {
+			t.Fatalf("message[%d]=%#v, want from=%q text=%q", index, messages[index], want.from, want.text)
+		}
+	}
+}
+
+func TestRES398(t *testing.T) {
+	marker := "Need a calendar for me@example.org"
+	invalid := `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
+	readonlyError := `{"errors":[{"code":"action_forbidden","message":"This API key is read only"}]}`
+	authentication := `{"errors":[{"code":"authentication_failed","message":"Invalid access token"}]}`
+	conflict := `{"errors":[{"code":"not_unique","field":"request_id","value":null,"message":"Request already used"}]}`
+	unavailable := `{"status":"error","errors":"Unavailable"}`
+	completed := `{"status":"completed","candidates":[{"quote":"Need a calendar"}]}`
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		switch index {
+		case 0, 1, 2:
+			writeJSONBody(w, http.StatusUnprocessableEntity, invalid)
+		case 3:
+			writeJSONBody(w, http.StatusForbidden, readonlyError)
+		case 4:
+			writeJSONBody(w, http.StatusUnauthorized, authentication)
+		case 5:
+			writeJSONBody(w, http.StatusConflict, conflict)
+		case 6:
+			writeJSONBody(w, http.StatusTooManyRequests, `{"message":"Too many requests"}`)
+		case 7:
+			writeJSONBody(w, http.StatusOK, `{"extraction":`+completed+`}`)
+		case 8:
+			writeJSONBody(w, http.StatusServiceUnavailable, unavailable)
+		default:
+			t.Errorf("unexpected request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	readonly := newInsightsClient(t, "sk-gist-read-only", server.URL())
+	oauth := newInsightsClient(t, "oauth-no-extraction", server.URL())
+	pause := &pauseRecorder{}
+	retrying := newInsightsClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	ctx := context.Background()
+	messages := []map[string]any{
+		{"from": "teammate", "text": "We export every Friday."},
+		{"from": "customer", "text": marker},
+	}
+	originalMessages := []map[string]any{
+		{"from": "teammate", "text": "We export every Friday."},
+		{"from": "customer", "text": marker},
+	}
+	missingConfirm := gist.InsightExtractionParams{RequestID: "interview-43", Messages: messages}
+	falseConfirm := gist.InsightExtractionParams{RequestID: "interview-44", Confirm: contentBool(false), Messages: messages}
+	noRequestID := gist.InsightExtractionParams{Confirm: contentBool(true), Messages: messages}
+	validAttrs := gist.InsightExtractionParams{RequestID: "interview-45", Confirm: contentBool(true), Messages: messages}
+	conflictAttrs := gist.InsightExtractionParams{
+		RequestID: "interview-45",
+		Confirm:   contentBool(true),
+		Messages:  []map[string]any{{"from": "customer", "text": "Other transcript"}},
+	}
+	retryAttrs := gist.InsightExtractionParams{RequestID: "retry-1", Confirm: contentBool(true), Messages: messages}
+	failedAttrs := gist.InsightExtractionParams{RequestID: "fail-1", Confirm: contentBool(true), Messages: messages}
+	timeoutAttrs := gist.InsightExtractionParams{RequestID: "timeout-1", Confirm: contentBool(true), Messages: messages}
+	assertSafe := func(t *testing.T, err error, forbidden ...string) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		for _, text := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%#v", err)} {
+			for _, secret := range forbidden {
+				if strings.Contains(text, secret) {
+					t.Fatalf("diagnostic %q leaked %q", text, secret)
+				}
+			}
+		}
+	}
+
+	for _, payload := range []gist.InsightExtractionParams{missingConfirm, falseConfirm, noRequestID} {
+		_, err := client.Insights.Extract(ctx, payload)
+		unprocessable, ok := err.(*gist.UnprocessableEntityError)
+		if !ok || unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "invalid_record" || unprocessable.Message != "Invalid Feedback parameters" {
+			t.Fatalf("extract %#v err=%#v, want UnprocessableEntityError 422 invalid_record Invalid Feedback parameters", payload, err)
+		}
+		assertSafe(t, err, marker, "tok", "sk-gist-read-only")
+	}
+
+	_, err := readonly.Insights.Extract(ctx, validAttrs)
+	permission, ok := err.(*gist.PermissionError)
+	if !ok || permission.Status != http.StatusForbidden || permission.Code != "action_forbidden" || permission.Message != "This API key is read only" {
+		t.Fatalf("read-only extract err=%#v, want PermissionError 403 action_forbidden This API key is read only", err)
+	}
+	assertSafe(t, err, marker, "sk-gist-read-only")
+
+	_, err = oauth.Insights.Extract(ctx, validAttrs)
+	auth, ok := err.(*gist.AuthenticationError)
+	if !ok || auth.Status != http.StatusUnauthorized || auth.Code != "authentication_failed" || auth.Message != "Invalid access token" {
+		t.Fatalf("oauth extract err=%#v, want AuthenticationError 401 authentication_failed Invalid access token", err)
+	}
+	assertSafe(t, err, marker, "oauth-no-extraction")
+
+	_, err = retrying.Insights.Extract(ctx, conflictAttrs)
+	apiErr, ok := err.(*gist.APIError)
+	if !ok {
+		t.Fatalf("conflict got %T: %v, want plain *gist.APIError", err, err)
+	}
+	if apiErr.Status != http.StatusConflict || apiErr.Code != "not_unique" || apiErr.Message != "Request already used" {
+		t.Fatalf("conflict status=%d code=%#v message=%q", apiErr.Status, apiErr.Code, apiErr.Message)
+	}
+	assertEqual(t, apiErr.Errors, []map[string]any{{
+		"code":    "not_unique",
+		"field":   "request_id",
+		"value":   nil,
+		"message": "Request already used",
+	}})
+	assertSafe(t, err, marker, "tok")
+
+	result, err := retrying.Insights.Extract(ctx, retryAttrs)
+	if err != nil {
+		t.Fatalf("Extract 429 retry: %v", err)
+	}
+	assertMapJSON(t, result, completed)
+
+	_, err = retrying.Insights.Extract(ctx, failedAttrs)
+	serverErr, ok := err.(*gist.ServerError)
+	if !ok || serverErr.Status != http.StatusServiceUnavailable || serverErr.Message != "Unavailable" {
+		t.Fatalf("failed extract err=%#v, want ServerError 503 Unavailable", err)
+	}
+	assertSafe(t, err, marker, "tok")
+
+	assertEqual(t, messages, originalMessages)
+	for _, formatted := range []string{
+		client.String(), client.GoString(), client.Insights.String(), client.Insights.GoString(),
+		readonly.String(), readonly.GoString(), readonly.Insights.String(), readonly.Insights.GoString(),
+		oauth.String(), oauth.GoString(), oauth.Insights.String(), oauth.Insights.GoString(),
+		retrying.String(), retrying.GoString(), retrying.Insights.String(), retrying.Insights.GoString(),
+	} {
+		for _, secret := range []string{marker, "tok", "sk-gist-read-only", "oauth-no-extraction"} {
+			if strings.Contains(formatted, secret) {
+				t.Fatalf("formatted value %q leaked %q", formatted, secret)
+			}
+		}
+	}
+
+	messagesJSON := `[{"from":"teammate","text":"We export every Friday."},{"from":"customer","text":"Need a calendar for me@example.org"}]`
+	wantRequests := []struct {
+		auth string
+		body string
+	}{
+		{"Bearer tok", `{"request_id":"interview-43","messages":` + messagesJSON + `}`},
+		{"Bearer tok", `{"request_id":"interview-44","confirm":false,"messages":` + messagesJSON + `}`},
+		{"Bearer tok", `{"confirm":true,"messages":` + messagesJSON + `}`},
+		{"Bearer sk-gist-read-only", `{"request_id":"interview-45","confirm":true,"messages":` + messagesJSON + `}`},
+		{"Bearer oauth-no-extraction", `{"request_id":"interview-45","confirm":true,"messages":` + messagesJSON + `}`},
+		{"Bearer tok", `{"request_id":"interview-45","confirm":true,"messages":[{"from":"customer","text":"Other transcript"}]}`},
+		{"Bearer tok", `{"request_id":"retry-1","confirm":true,"messages":` + messagesJSON + `}`},
+		{"Bearer tok", `{"request_id":"retry-1","confirm":true,"messages":` + messagesJSON + `}`},
+		{"Bearer tok", `{"request_id":"fail-1","confirm":true,"messages":` + messagesJSON + `}`},
+	}
+	requests := server.Requests()
+	if len(requests) != len(wantRequests) {
+		t.Fatalf("requests=%d, want %d", len(requests), len(wantRequests))
+	}
+	for i, expected := range wantRequests {
+		request := requests[i]
+		if request.Method != http.MethodPost || request.RequestURI != "/insights/extractions" {
+			t.Fatalf("request %d=%#v, want POST /insights/extractions", i, request)
+		}
+		if request.Header.Get("Authorization") != expected.auth {
+			t.Fatalf("request %d Authorization=%q, want %q", i, request.Header.Get("Authorization"), expected.auth)
+		}
+		contentAssertJSONBody(t, request, expected.body)
+		body := insightBodyMap(t, request)
+		switch i {
+		case 0:
+			if _, exists := body["confirm"]; exists {
+				t.Fatalf("missing confirmation body=%s unexpectedly contains confirm", request.Body)
+			}
+		case 1:
+			value, exists := body["confirm"]
+			if !exists || value != false {
+				t.Fatalf("false confirmation body=%s, want explicit confirm false", request.Body)
+			}
+		case 2:
+			if _, exists := body["request_id"]; exists {
+				t.Fatalf("missing request_id body=%s unexpectedly contains request_id", request.Body)
+			}
+		}
+		if messagesValue, exists := body["messages"]; exists {
+			ordered, ok := messagesValue.([]any)
+			if !ok || len(ordered) == 0 {
+				t.Fatalf("request %d messages=%#v", i, messagesValue)
+			}
+			first, ok := ordered[0].(map[string]any)
+			if !ok {
+				t.Fatalf("request %d first message=%#v", i, ordered[0])
+			}
+			wantFrom := "teammate"
+			if i == 5 {
+				wantFrom = "customer"
+			}
+			if first["from"] != wantFrom {
+				t.Fatalf("request %d first message from=%#v, want %q", i, first["from"], wantFrom)
+			}
+			if len(ordered) > 1 {
+				second, ok := ordered[1].(map[string]any)
+				if !ok || second["from"] != "customer" || second["text"] != marker {
+					t.Fatalf("request %d second message=%#v", i, ordered[1])
+				}
+			}
+		}
+	}
+	if string(requests[6].Body) != string(requests[7].Body) {
+		t.Fatalf("retry bodies differ: %s vs %s", requests[6].Body, requests[7].Body)
+	}
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want 1 retry pause", pause.durations())
+	}
+
+	t.Run("read timeout never replays extract", func(t *testing.T) {
+		slow, count := startSlowServer(t, true, `{"extraction":{"status":"queued"}}`)
+		timeoutPause := &pauseRecorder{}
+		timeoutClient := mustNewClient(t, slow.URL, gist.WithReadTimeout(40*time.Millisecond), gist.WithMaxRetries(2), gist.WithPause(timeoutPause.record))
+		_, err := timeoutClient.Insights.Extract(ctx, timeoutAttrs)
+		connErr, ok := err.(*gist.ConnectionError)
+		if !ok {
+			t.Fatalf("got %T: %v, want ConnectionError", err, err)
+		}
+		if !isTimeoutChain(connErr.Cause) {
+			t.Fatalf("cause=%T %v, want timeout cause", connErr.Cause, connErr.Cause)
+		}
+		if count.Load() != 1 {
+			t.Fatalf("requests=%d, want 1", count.Load())
+		}
+		if len(timeoutPause.durations()) != 0 {
+			t.Fatalf("pauses=%v, want none", timeoutPause.durations())
+		}
+		assertSafe(t, err, marker, "tok")
+	})
+}
+
+func TestRES399(t *testing.T) {
+	opaquePath := "/insights/extractions/interview%2F42%20%2B%40%2Ev1"
+	completedPath := "/insights/extractions/interview-42"
+	failedPath := "/insights/extractions/failed-42"
+	server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		switch r.RequestURI {
+		case opaquePath:
+			writeJSONBody(w, http.StatusOK, `{"extraction":{"status":"running","candidates":[]}}`)
+		case completedPath:
+			writeJSONBody(w, http.StatusOK, `{"extraction":{"status":"completed","candidates":[{"quote":"Need a calendar","from":"customer"}]}}`)
+		case failedPath:
+			writeJSONBody(w, http.StatusOK, `{"extraction":{"status":"failed","error":"outcome_unknown"}}`)
+		default:
+			t.Errorf("unexpected request %s", r.RequestURI)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := mustNewClient(t, server.URL())
+	ctx := context.Background()
+
+	running, err := client.Insights.Extraction(ctx, "interview/42 +@.v1")
+	if err != nil {
+		t.Fatalf("Extraction opaque: %v", err)
+	}
+	assertMapJSON(t, running, `{"status":"running","candidates":[]}`)
+	completed, err := client.Insights.Extraction(ctx, "interview-42")
+	if err != nil {
+		t.Fatalf("Extraction completed: %v", err)
+	}
+	assertMapJSON(t, completed, `{"status":"completed","candidates":[{"quote":"Need a calendar","from":"customer"}]}`)
+	failed, err := client.Insights.Extraction(ctx, "failed-42")
+	if err != nil {
+		t.Fatalf("Extraction failed: %v", err)
+	}
+	assertMapJSON(t, failed, `{"status":"failed","error":"outcome_unknown"}`)
+
+	wantURIs := []string{opaquePath, completedPath, failedPath}
+	requests := server.Requests()
+	if len(requests) != len(wantURIs) {
+		t.Fatalf("requests=%d, want %d", len(requests), len(wantURIs))
+	}
+	for i, wantURI := range wantURIs {
+		request := requests[i]
+		if request.Method != http.MethodGet || request.RequestURI != wantURI {
+			t.Fatalf("request %d=%#v, want GET %s", i, request, wantURI)
+		}
+		if request.Header.Get("Authorization") != "Bearer tok" {
+			t.Fatalf("request %d Authorization=%q", i, request.Header.Get("Authorization"))
+		}
+		if request.Header.Get("Content-Type") != "" || len(request.Body) != 0 {
+			t.Fatalf("request %d sent content type or body: %#v", i, request)
+		}
+	}
+}
+
+func TestRES400(t *testing.T) {
+	sharedPath := "/insights/extractions/shared-42"
+	invalidPath := "/insights/extractions/bad%2Eid"
+	oauthPath := "/insights/extractions/oauth-42"
+	retryPath := "/insights/extractions/retry-42"
+	forbidden := `{"errors":[{"code":"action_forbidden","message":"Feedback access denied"}]}`
+	missing := `{"errors":[{"code":"not_found","field":null,"value":null,"message":"Couldn't find InsightExtraction"}]}`
+	invalid := `{"errors":[{"code":"invalid_record","message":"Invalid Feedback parameters"}]}`
+	unavailable := `{"status":"error","errors":"Unavailable"}`
+	authentication := `{"errors":[{"code":"authentication_failed","message":"Invalid access token"}]}`
+	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
+		switch index {
+		case 0:
+			writeJSONBody(w, http.StatusOK, `{"extraction":{"status":"completed","candidates":[{"quote":"Need a calendar"}]}}`)
+		case 1:
+			writeJSONBody(w, http.StatusForbidden, forbidden)
+		case 2:
+			writeJSONBody(w, http.StatusNotFound, missing)
+		case 3:
+			writeJSONBody(w, http.StatusUnprocessableEntity, invalid)
+		case 4:
+			writeJSONBody(w, http.StatusUnauthorized, authentication)
+		case 5:
+			writeJSONBody(w, http.StatusServiceUnavailable, unavailable)
+		case 6:
+			writeJSONBody(w, http.StatusOK, `{"extraction":{"status":"queued"}}`)
+		default:
+			t.Errorf("unexpected request %d", index)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	client := newInsightsClient(t, "tok", server.URL())
+	readonly := newInsightsClient(t, "sk-gist-read-only", server.URL())
+	other := newInsightsClient(t, "other-full-key", server.URL())
+	oauth := newInsightsClient(t, "oauth-no-extraction", server.URL())
+	pause := &pauseRecorder{}
+	retrying := newInsightsClient(t, "tok", server.URL(), gist.WithMaxRetries(2), gist.WithPause(pause.record))
+	ctx := context.Background()
+
+	result, err := client.Insights.Extraction(ctx, "shared-42")
+	if err != nil {
+		t.Fatalf("Extraction shared: %v", err)
+	}
+	assertMapJSON(t, result, `{"status":"completed","candidates":[{"quote":"Need a calendar"}]}`)
+
+	_, err = readonly.Insights.Extraction(ctx, "shared-42")
+	permission, ok := err.(*gist.PermissionError)
+	if !ok || permission.Status != http.StatusForbidden || permission.Code != "action_forbidden" || permission.Message != "Feedback access denied" {
+		t.Fatalf("read-only extraction err=%#v, want PermissionError 403 action_forbidden Feedback access denied", err)
+	}
+	if strings.Contains(err.Error(), "sk-gist-read-only") || strings.Contains(fmt.Sprintf("%#v", err), "sk-gist-read-only") {
+		t.Fatalf("read-only extraction diagnostic leaked credential: %v", err)
+	}
+
+	_, err = other.Insights.Extraction(ctx, "shared-42")
+	notFound, ok := err.(*gist.NotFoundError)
+	if !ok || notFound.Status != http.StatusNotFound || notFound.Code != "not_found" || notFound.Message != "Couldn't find InsightExtraction" {
+		t.Fatalf("other-key extraction err=%#v, want NotFoundError 404 not_found Couldn't find InsightExtraction", err)
+	}
+	if strings.Contains(err.Error(), "other-full-key") || strings.Contains(fmt.Sprintf("%#v", err), "other-full-key") {
+		t.Fatalf("other-key extraction diagnostic leaked credential: %v", err)
+	}
+
+	_, err = client.Insights.Extraction(ctx, "bad.id")
+	unprocessable, ok := err.(*gist.UnprocessableEntityError)
+	if !ok || unprocessable.Status != http.StatusUnprocessableEntity || unprocessable.Code != "invalid_record" || unprocessable.Message != "Invalid Feedback parameters" {
+		t.Fatalf("invalid id extraction err=%#v, want UnprocessableEntityError 422 invalid_record Invalid Feedback parameters", err)
+	}
+
+	_, err = oauth.Insights.Extraction(ctx, "oauth-42")
+	auth, ok := err.(*gist.AuthenticationError)
+	if !ok || auth.Status != http.StatusUnauthorized || auth.Code != "authentication_failed" || auth.Message != "Invalid access token" {
+		t.Fatalf("oauth extraction err=%#v, want AuthenticationError 401 authentication_failed Invalid access token", err)
+	}
+	if strings.Contains(err.Error(), "oauth-no-extraction") || strings.Contains(fmt.Sprintf("%#v", err), "oauth-no-extraction") {
+		t.Fatalf("oauth extraction diagnostic leaked credential: %v", err)
+	}
+
+	queued, err := retrying.Insights.Extraction(ctx, "retry-42")
+	if err != nil {
+		t.Fatalf("Extraction 503 retry: %v", err)
+	}
+	assertMapJSON(t, queued, `{"status":"queued"}`)
+
+	formatted := []string{
+		client.String(), client.GoString(), client.Insights.String(), client.Insights.GoString(),
+		retrying.String(), retrying.GoString(), retrying.Insights.String(), retrying.Insights.GoString(),
+		readonly.String(), readonly.GoString(), readonly.Insights.String(), readonly.Insights.GoString(),
+		other.String(), other.GoString(), other.Insights.String(), other.Insights.GoString(),
+		oauth.String(), oauth.GoString(), oauth.Insights.String(), oauth.Insights.GoString(),
+	}
+	for _, secret := range []string{"tok", "sk-gist-read-only", "other-full-key", "oauth-no-extraction", "Need a calendar"} {
+		for _, text := range formatted {
+			if strings.Contains(text, secret) {
+				t.Fatalf("formatted value %q leaked %q", text, secret)
+			}
+		}
+	}
+	if len(pause.durations()) != 1 {
+		t.Fatalf("pauses=%v, want 1 retry pause", pause.durations())
+	}
+
+	wantRequests := []struct {
+		uri  string
+		auth string
+	}{
+		{sharedPath, "Bearer tok"},
+		{sharedPath, "Bearer sk-gist-read-only"},
+		{sharedPath, "Bearer other-full-key"},
+		{invalidPath, "Bearer tok"},
+		{oauthPath, "Bearer oauth-no-extraction"},
+		{retryPath, "Bearer tok"},
+		{retryPath, "Bearer tok"},
+	}
+	requests := server.Requests()
+	if len(requests) != len(wantRequests) {
+		t.Fatalf("requests=%d, want %d", len(requests), len(wantRequests))
+	}
+	for i, expected := range wantRequests {
+		request := requests[i]
+		if request.Method != http.MethodGet || request.RequestURI != expected.uri {
+			t.Fatalf("request %d=%#v, want GET %s", i, request, expected.uri)
+		}
+		if request.Header.Get("Authorization") != expected.auth {
+			t.Fatalf("request %d Authorization=%q, want %q", i, request.Header.Get("Authorization"), expected.auth)
+		}
+		if request.Header.Get("Content-Type") != "" || len(request.Body) != 0 {
+			t.Fatalf("request %d sent content type or body: %#v", i, request)
+		}
+	}
+}
+
 func TestInsightsExplicitZeroNullsAndOmissions(t *testing.T) {
 	server := newCaptureServer(t, func(index int, w http.ResponseWriter, _ *http.Request) {
 		switch index {
@@ -668,11 +1146,21 @@ func TestInsightsLocalValidationAndWriteSafety(t *testing.T) {
 			requireArgError(t, err, message)
 			_, err = client.Insights.Update(ctx, invalid, gist.InsightParams{Kind: "asked"})
 			requireArgError(t, err, message)
+			requestMessage := "request_id is required"
+			if invalid == "." || invalid == ".." {
+				requestMessage = "request_id is invalid"
+			}
+			_, err = client.Insights.Extraction(ctx, invalid)
+			requireArgError(t, err, requestMessage)
 		}
 	})
 
 	t.Run("percent-encodes path segments once", func(t *testing.T) {
-		server := newCaptureServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		server := newCaptureServer(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.RequestURI, "/extractions/") {
+				writeJSONBody(w, http.StatusOK, `{"extraction":`+insightsExternal42JSON+`}`)
+				return
+			}
 			writeJSONBody(w, http.StatusOK, `{"insight":`+insightsExternal42JSON+`}`)
 		})
 		client := mustNewClient(t, server.URL())
@@ -687,20 +1175,34 @@ func TestInsightsLocalValidationAndWriteSafety(t *testing.T) {
 			t.Fatalf("Update: %v", err)
 		}
 		assertMapJSON(t, updated, insightsExternal42JSON)
-		requests := server.Requests()
-		if len(requests) != 2 {
-			t.Fatalf("requests=%d, want 2", len(requests))
+		extraction, err := client.Insights.Extraction(ctx, "a.b/c +@")
+		if err != nil {
+			t.Fatalf("Extraction: %v", err)
 		}
-		for i, method := range []string{http.MethodGet, http.MethodPatch} {
-			if requests[i].Method != method || requests[i].RequestURI != "/insights/a%2Eb%2Fc%20%2B%40" {
-				t.Fatalf("request %d=%#v, want %s encoded path", i, requests[i], method)
+		assertMapJSON(t, extraction, insightsExternal42JSON)
+		requests := server.Requests()
+		if len(requests) != 3 {
+			t.Fatalf("requests=%d, want 3", len(requests))
+		}
+		for i, expected := range []struct {
+			method string
+			uri    string
+		}{
+			{http.MethodGet, "/insights/a%2Eb%2Fc%20%2B%40"},
+			{http.MethodPatch, "/insights/a%2Eb%2Fc%20%2B%40"},
+			{http.MethodGet, "/insights/extractions/a%2Eb%2Fc%20%2B%40"},
+		} {
+			if requests[i].Method != expected.method || requests[i].RequestURI != expected.uri {
+				t.Fatalf("request %d=%#v, want %s %s", i, requests[i], expected.method, expected.uri)
 			}
 			if requests[i].Header.Get("Authorization") != "Bearer tok" {
 				t.Fatalf("request %d Authorization=%q", i, requests[i].Header.Get("Authorization"))
 			}
 		}
-		if requests[0].Header.Get("Content-Type") != "" || len(requests[0].Body) != 0 {
-			t.Fatalf("GET sent content type or body: %#v", requests[0])
+		for _, index := range []int{0, 2} {
+			if requests[index].Header.Get("Content-Type") != "" || len(requests[index].Body) != 0 {
+				t.Fatalf("GET sent content type or body: %#v", requests[index])
+			}
 		}
 		contentAssertJSONBody(t, requests[1], `{"kind":"asked"}`)
 	})
@@ -727,6 +1229,16 @@ func TestInsightsLocalValidationAndWriteSafety(t *testing.T) {
 				name: "update",
 				call: func() (map[string]any, error) {
 					return client.Insights.Update(ctx, 42, gist.InsightParams{Kind: "struggled"})
+				},
+			},
+			{
+				name: "extract",
+				call: func() (map[string]any, error) {
+					return client.Insights.Extract(ctx, gist.InsightExtractionParams{
+						RequestID: "interview-lost",
+						Confirm:   contentBool(true),
+						Messages:  []map[string]any{{"from": "customer", "text": "Lost transcript"}},
+					})
 				},
 			},
 		}

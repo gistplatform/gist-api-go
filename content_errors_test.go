@@ -142,6 +142,15 @@ func TestContentHTTP200ErrorsEveryOperation(t *testing.T) {
 			_, err := client.Insights.Update(ctx, 42, gist.InsightParams{Kind: "struggled"})
 			return err
 		}},
+		{"insights.extract", func() error {
+			_, err := client.Insights.Extract(ctx, gist.InsightExtractionParams{
+				RequestID: "interview-42",
+				Confirm:   contentBool(true),
+				Messages:  []map[string]any{{"from": "customer", "text": "Need a calendar"}},
+			})
+			return err
+		}},
+		{"insights.extraction", func() error { _, err := client.Insights.Extraction(ctx, "interview-42"); return err }},
 		{"article_redirects.list", func() error { _, err := client.ArticleRedirects.List(ctx); return err }},
 		{"article_redirects.find", func() error { _, err := client.ArticleRedirects.Find(ctx, 8); return err }},
 		{"article_redirects.create", func() error {

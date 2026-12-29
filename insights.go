@@ -21,6 +21,32 @@ type InsightListParams struct {
 	Extra      Extra
 }
 
+// InsightExtractionParams are the flat attributes for Insights.Extract. Extra
+// is merged first, typed fields override it, and values pass through literally.
+// RequestID is the caller-owned opaque key, sent verbatim and never generated.
+// Confirm is a pointer so explicit false is sent while nil omits the field; the
+// SDK never defaults or infers confirmation. Messages is an ordered slice
+// passed through literally with no transcript business validation; nil omits
+// the field and a non-nil empty slice sends [].
+type InsightExtractionParams struct {
+	RequestID string
+	Confirm   *bool
+	Messages  []map[string]any
+	Extra     Extra
+}
+
+func insightExtractionBody(params InsightExtractionParams) map[string]any {
+	typed := make(map[string]any)
+	if params.RequestID != "" {
+		typed["request_id"] = params.RequestID
+	}
+	contentSetBool(typed, "confirm", params.Confirm)
+	if params.Messages != nil {
+		typed["messages"] = params.Messages
+	}
+	return mergeExtra(params.Extra, typed, nil)
+}
+
 // InsightParams are the flat attributes for Insights.Create and
 // Insights.Update. Extra is merged first, typed fields override it, and values
 // are passed through literally. SourceName, SourceURL and ExternalID are
@@ -150,4 +176,31 @@ func (i *Insights) Update(ctx context.Context, id any, params InsightParams) (ma
 		return nil, err
 	}
 	return i.writeObject(ctx, "PATCH", path, insightBody(params), "insight", true)
+}
+
+// Extract calls POST /insights/extractions with the caller-owned RequestID,
+// explicit Confirm value and ordered Messages and returns the unwrapped
+// extraction envelope in any state. Missing, false or omitted confirmation is
+// sent literally for the server to validate; the SDK never generates IDs or
+// confirmation, never polls or retrieves the extraction automatically, and
+// never retries an uncertain POST after a read timeout, reset or 5xx. Results
+// are scoped to the same full workspace API key; OAuth tokens get 401 and
+// read-only keys get 403.
+func (i *Insights) Extract(ctx context.Context, params InsightExtractionParams) (map[string]any, error) {
+	return i.writeObject(ctx, "POST", "/insights/extractions", insightExtractionBody(params), "extraction", true)
+}
+
+// Extraction calls GET /insights/extractions/:request_id with the opaque
+// request_id percent-encoded once as a path segment and returns the unwrapped
+// extraction envelope in any state. The request_id is validated locally as
+// nonblank and not dot or dot-dot before I/O. The same full workspace key that
+// submitted the transcript can retrieve it; the SDK never polls, resubmits or
+// calls Extract implicitly.
+func (i *Insights) Extraction(ctx context.Context, requestID any) (map[string]any, error) {
+	path, err := requirePath("/insights/extractions", pathID{name: "request_id", value: requestID})
+	if err != nil {
+		return nil, err
+	}
+	spec := requestSpec{method: "GET", path: path}
+	return i.transport.objectRequest(ctx, spec, "extraction", true)
 }

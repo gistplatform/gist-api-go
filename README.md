@@ -2,7 +2,7 @@
 
 A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, ticket types, ticket states and tickets, ideas, idea issues, insights, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 173 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 175 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -150,7 +150,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ticket_types`, `ticket_states`, `tickets` (reads including `Tickets.Messages` with `read_tickets`; writes including `Tickets.AddNote`, `Tickets.Assign`, `Tickets.ChangeStatus`, `Tickets.Link`, `Tickets.Unlink`, `Tickets.Share` and `Tickets.Delete` with `write_tickets`, and customer `Tickets.Create` also needs `write_conversations`) | Yes |
 | `ideas` (`Ideas.List` and `Ideas.Find` need `read_ideas`; `Ideas.Create` and `Ideas.Update` need `write_ideas`; `Ideas.StatusPreview` and `Ideas.ChangeStatus` need `publish_feedback`; read-only keys can list and find only) | Yes |
 | `idea_issues` (`IdeaIssues.List` and `IdeaIssues.Search` need `read_ideas`; `IdeaIssues.Create`, `IdeaIssues.Refresh` and `IdeaIssues.Unlink` need `write_ideas`, with `publish_feedback` also required for `Refresh`, `StatusEvent` and `Unlink` when the link controls sync; `IdeaIssues.Update` needs `publish_feedback`; `IdeaIssues.StatusEvent` requires a token from the linked provider application's Gist OAuth grant with `write_ideas`; read-only keys can list and search) | Yes |
-| `insights` (`Insights.List` and `Insights.Find` need `read_insights`; `Insights.Create` and `Insights.Update` need `write_insights`; read-only keys can list and find only) | Yes |
+| `insights` (`Insights.List` and `Insights.Find` need `read_insights`; `Insights.Create` and `Insights.Update` need `write_insights`; read-only keys can list and find only; `Insights.Extract` and `Insights.Extraction` are API-key only with no OAuth scope, so OAuth tokens get 401) | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
 | Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news, ecommerce | No: API key only |
 
@@ -1031,7 +1031,21 @@ corrected := must(client.Insights.Update(ctx, 42, gist.InsightParams{
 cleared := must(client.Insights.Update(ctx, 42, gist.InsightParams{
 	Extra: gist.Extra{"idea_id": nil, "source_url": nil},
 }))
-fmt.Println(found["id"], external["id"], native["quote_start"], corrected["kind"], cleared["idea_id"], cleared["source_url"])
+
+// Submit a confirmed transcript. Confirm is a pointer so explicit false is
+// sent; the SDK never generates request_id or confirmation and never polls.
+submitted := must(client.Insights.Extract(ctx, gist.InsightExtractionParams{
+	RequestID: "interview-42",
+	Confirm:   ptr(true),
+	Messages: []map[string]any{
+		{"from": "teammate", "text": "We export every Friday."},
+		{"from": "customer", "text": "Need a calendar for me@example.org"},
+	},
+}))
+
+// Retrieve explicitly with the same full workspace key, in any state.
+extraction := must(client.Insights.Extraction(ctx, "interview-42"))
+fmt.Println(found["id"], external["id"], native["quote_start"], corrected["kind"], cleared["idea_id"], cleared["source_url"], submitted["status"], extraction["status"])
 ```
 
 `Insights.List` sends `GET /insights` with `InsightListParams` (`Q`, `Origin` (`gist` or `external`), `SourceName`, `Kind` (`asked` or `struggled`), `IdeaID`, `From` and `To` as `YYYY-MM-DD` calendar dates, `Page` defaulting to 1, `PerPage` defaulting to 50 with a maximum of 60, and `Extra`) and returns one `*gist.Page` whose records come from `insights` and metadata comes from `pages`, ordered by newest `said_at` then `id` descending. `total_count` stays on the wire and is not a `Page` field or reader. Server `pages.next` links preserve the filters, omit `access_token` and are followed by `NextPage`, `Pager` and `Page.All`/`Pager.All` lazily without prefetching or sending credentials in query parameters; an empty page ends iteration. Date filters are inclusive calendar dates in the workspace timezone. Unknown filters, malformed paging and non-string or NUL filter values are rejected by the server with HTTP 422 `*gist.UnprocessableEntityError`; an unavailable or hidden workspace returns HTTP 404 `*gist.NotFoundError` with `Couldn't find Insight`.
@@ -1041,6 +1055,10 @@ fmt.Println(found["id"], external["id"], native["quote_start"], corrected["kind"
 `Insights.Create` sends `POST /insights` and `Insights.Update` sends `PATCH /insights/:id`, both as flat JSON with no query string and returning the unwrapped `insight` envelope. `InsightParams` carries `Origin`, `Kind`, `Quote`, `SaidAt`, `SourceName` (`*string`), `SourceURL` (`*string`), `ExternalID` (`*string`), `ConversationID`, `MessageID`, `QuoteStart` (`*int`), `QuoteLength` (`*int`), `IdeaID`, `ContactID`, `RequestID` and `Extra`; nested values pass through unchanged and caller inputs are never mutated. External capture uses `Origin: "external"` with `Kind`, `Quote`, `SaidAt` and optional attribution, contact and idea links; Gist evidence uses `Origin: "gist"` with `ConversationID`, `MessageID`, `Quote` and exact integer `QuoteStart`/`QuoteLength` offsets. `QuoteStart` and `QuoteLength` are pointers so an explicit zero offset is sent while nil omits the field; `SourceName`, `SourceURL` and `ExternalID` pointers allow explicit empty strings. Use `Extra` for explicit JSON null: omitting `idea_id` or `source_url` preserves it, while `gist.Extra{"idea_id": nil, "source_url": nil}` clears the links in the PATCH body. The SDK performs no new business validation, never generates a `request_id` and sends a caller-owned `request_id` verbatim; the response omits it. Same key with the same canonical payload replays the existing insight with HTTP 200; a reused key with a different payload or a different key on the same Gist span returns plain `*gist.APIError` with status 409, code `not_unique`, field `request_id` and message `Request already used`. External capture disabled on the server returns HTTP 404 `*gist.NotFoundError` with `Couldn't find Insight`; invalid fields or offsets return HTTP 422 `*gist.UnprocessableEntityError` with code `invalid_record` and `Invalid Feedback parameters`; a 2xx response with an `errors` body raises `*gist.UnprocessableEntityError` retaining status 200.
 
 Insights require OAuth `read_insights` for `List` and `Find` and `write_insights` for `Create` and `Update`, or a workspace API key. Read-only API keys can list and find; their POST and PATCH writes return HTTP 403 `*gist.PermissionError` with `This API key is read only`, while missing scope or missing permission returns HTTP 403 `*gist.PermissionError` with `Feedback access denied`. On update, omitted fields are preserved, explicit nulls clear `idea_id` (including the merged idea) and external source URL/name/external ID/contact fields; Gist-origin insights accept only `kind` and `idea_id` edits and reject other fields with HTTP 422. Writes are never retried after an uncertain delivery, read timeout, reset or 5xx; 429 responses and pre-connection failures follow the normal retry rules, and GET list/find follow the shared GET retry rules. Never log credentials, insight evidence or quotes.
+
+`Insights.Extract` sends `POST /insights/extractions` with `InsightExtractionParams` (`RequestID`, `Confirm` (`*bool`), `Messages` (`[]map[string]any`) and `Extra`) and returns the unwrapped `extraction` envelope in any state (`queued`, `running`, `completed` or `failed`), preserving server fields such as `status`, `candidates` and `error`. `RequestID` is caller-owned, sent verbatim and never generated or normalized. `Confirm` is a pointer so explicit `false` is sent while nil omits the field, and explicit `true` is required by the server; the SDK never defaults or infers confirmation. `Messages` is an ordered slice of literal `{"from", "text"}` objects passed through without transcript business validation; message order and indices are preserved and caller inputs are never mutated. Missing or false confirmation, missing `request_id`, or invalid fields return HTTP 422 `*gist.UnprocessableEntityError` with code `invalid_record` and message `Invalid Feedback parameters`. Same full key with the same `request_id` and ordered messages replays the existing extraction; a different payload returns plain `*gist.APIError` with status 409, code `not_unique`, field `request_id` and message `Request already used`. The SDK never polls, fetches automatically or resubmits after an uncertain POST: 429 and pre-connection failures follow the normal retry rules, while read timeouts, resets and 5xx responses are not retried. Transcript text, evidence and credentials never appear in client or resource formatting or error messages.
+
+`Insights.Extraction` sends `GET /insights/extractions/:request_id` with the opaque `request_id` percent-encoded once as one path segment (for example `interview-42`), no query or body, and returns the same unwrapped `extraction` envelope in any state. The local `request_id` argument is validated as nonblank and not `.` or `..` before any request. `Insights.Extract` and `Insights.Extraction` are API-key only with no OAuth scope: OAuth tokens get HTTP 401 `*gist.AuthenticationError`. Both require the same full workspace API key; read-only keys get HTTP 403 `*gist.PermissionError` (`This API key is read only` on POST, `Feedback access denied` on GET), and another full key in the same workspace or an unavailable workspace gets HTTP 404 `*gist.NotFoundError` with `Couldn't find InsightExtraction`. Lookup follows the shared GET retry rules, including bounded 5xx retries, and never polls or calls `Extract`.
 
 ## Assets
 
@@ -1335,7 +1353,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (173 operations and 528 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (175 operations and 532 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>

@@ -1246,6 +1246,68 @@ func ExampleInsights_Update() {
 	// Output: struggled 7 <nil> <nil>
 }
 
+func ExampleInsights_Extract() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/insights/extractions" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		messages, ok := body["messages"].([]any)
+		if !ok || len(messages) != 2 || body["request_id"] != "interview-42" || body["confirm"] != true {
+			http.Error(w, "unexpected extraction body", http.StatusBadRequest)
+			return
+		}
+		first, _ := messages[0].(map[string]any)
+		second, _ := messages[1].(map[string]any)
+		if first["from"] != "teammate" || second["from"] != "customer" || second["text"] != "Need a calendar for me@example.org" {
+			http.Error(w, "unexpected message order", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"extraction":{"status":"queued"}}`)
+	})
+	defer closeServer()
+
+	confirm := true
+	submitted, err := client.Insights.Extract(context.Background(), gist.InsightExtractionParams{
+		RequestID: "interview-42",
+		Confirm:   &confirm,
+		Messages: []map[string]any{
+			{"from": "teammate", "text": "We export every Friday."},
+			{"from": "customer", "text": "Need a calendar for me@example.org"},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(submitted["status"])
+	// Output: queued
+}
+
+func ExampleInsights_Extraction() {
+	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/insights/extractions/interview-42" {
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		exampleJSON(w, http.StatusOK, `{"extraction":{"status":"completed","candidates":[{"quote":"Need a calendar","from":"customer"}]}}`)
+	})
+	defer closeServer()
+
+	extraction, err := client.Insights.Extraction(context.Background(), "interview-42")
+	if err != nil {
+		panic(err)
+	}
+	candidates, _ := extraction["candidates"].([]any)
+	first, _ := candidates[0].(map[string]any)
+	fmt.Println(extraction["status"], first["quote"])
+	// Output: completed Need a calendar
+}
+
 func ExampleAPIError_errorsAs() {
 	client, closeServer := exampleClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "req-123")

@@ -8,11 +8,25 @@ import (
 )
 
 const (
-	operationCount = 130
+	operationCount = 135
 	coreCaseCount  = 132
-	resCaseCount   = 310
+	resCaseCount   = 320
 	caseCount      = coreCaseCount + resCaseCount
 )
+
+type caseRange struct {
+	prefix string
+	first  int
+	last   int
+}
+
+// caseInventory is the explicit shared-case inventory in contract order. Add
+// new slices as ranges so reserved, noncontiguous IDs are listed explicitly
+// instead of being derived from totals.
+var caseInventory = []caseRange{
+	{prefix: "CORE", first: 1, last: coreCaseCount},
+	{prefix: "RES", first: 1, last: resCaseCount},
+}
 
 // operationNames is the compact contract operation inventory, in contract order.
 var operationNames = []string{
@@ -146,6 +160,11 @@ var operationNames = []string{
 	"ecommerce.categories.update",
 	"ecommerce.carts.create",
 	"ecommerce.carts.delete",
+	"article_redirects.list",
+	"article_redirects.find",
+	"article_redirects.create",
+	"article_redirects.update",
+	"article_redirects.delete",
 }
 
 // operationCaseData maps each covered operation to the contract case IDs whose
@@ -276,7 +295,12 @@ ecommerce.categories.find|RES-189,RES-190,RES-191
 ecommerce.categories.create|RES-192,RES-193,RES-194
 ecommerce.categories.update|RES-195,RES-196
 ecommerce.carts.create|RES-197,RES-198,RES-199
-ecommerce.carts.delete|RES-200,RES-201,RES-202`
+ecommerce.carts.delete|RES-200,RES-201,RES-202
+article_redirects.list|RES-311,RES-312
+article_redirects.find|RES-313,RES-314
+article_redirects.create|RES-315,RES-316
+article_redirects.update|RES-317,RES-318
+article_redirects.delete|RES-319,RES-320`
 
 type parityInventory struct {
 	Operations          []string
@@ -384,11 +408,10 @@ func validateInventory(inv parityInventory) error {
 
 func expectedCaseList() []string {
 	cases := make([]string, 0, caseCount)
-	for i := 1; i <= coreCaseCount; i++ {
-		cases = append(cases, fmt.Sprintf("CORE-%03d", i))
-	}
-	for i := 1; i <= resCaseCount; i++ {
-		cases = append(cases, fmt.Sprintf("RES-%03d", i))
+	for _, span := range caseInventory {
+		for i := span.first; i <= span.last; i++ {
+			cases = append(cases, fmt.Sprintf("%s-%03d", span.prefix, i))
+		}
 	}
 	return cases
 }

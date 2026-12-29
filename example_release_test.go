@@ -81,7 +81,7 @@ func TestReleaseMetadata(t *testing.T) {
 		"Contacts", "Conversations", "Events", "Tags", "Subscription types",
 		"Segments", "Forms", "Campaigns", "Teams", "Teammates", "Companies",
 		"Notes", "Pipelines and stages", "Deals", "Articles and collections",
-		"Assets", "News", "Ecommerce", "Workspace", "Pagination", "Errors",
+		"Article redirects", "Assets", "News", "Ecommerce", "Workspace", "Pagination", "Errors",
 		"Retries", "Thread safety", "Supported Go versions", "Development",
 		"Releasing", "License",
 	} {
@@ -96,7 +96,7 @@ func TestReleaseMetadata(t *testing.T) {
 		"client.Campaigns", "client.Teams", "client.Teammates", "client.Companies",
 		"client.CompanyProperties", "client.ContactNotes", "client.CompanyNotes",
 		"client.Pipelines", "client.Stages", "client.Deals", "client.Articles",
-		"client.Collections", "client.Assets", "client.NewsCenters",
+		"client.Collections", "client.ArticleRedirects", "client.Assets", "client.NewsCenters",
 		"client.NewsItems", "client.Ecommerce",
 		"json.Number", "Extra", "CORE-038", "APIError", "raw response body",
 		"NextPage", "Pager", "page.All(ctx)", "Go 1.23",

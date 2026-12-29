@@ -65,6 +65,9 @@ type Articles struct{ coreResource }
 // Collections is the collections resource.
 type Collections struct{ coreResource }
 
+// ArticleRedirects is the article redirects resource.
+type ArticleRedirects struct{ coreResource }
+
 // Assets is the assets resource.
 type Assets struct{ coreResource }
 

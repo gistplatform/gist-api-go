@@ -29,6 +29,7 @@ type Client struct {
 	Deals             *Deals
 	Articles          *Articles
 	Collections       *Collections
+	ArticleRedirects  *ArticleRedirects
 	Assets            *Assets
 	NewsCenters       *NewsCenters
 	NewsItems         *NewsItems
@@ -64,6 +65,7 @@ func NewClient(accessToken string, opts ...Option) (*Client, error) {
 		Deals:             &Deals{coreResource: resource},
 		Articles:          &Articles{coreResource: resource},
 		Collections:       &Collections{coreResource: resource},
+		ArticleRedirects:  &ArticleRedirects{coreResource: resource},
 		Assets:            &Assets{coreResource: resource},
 		NewsCenters:       &NewsCenters{coreResource: resource},
 		NewsItems:         &NewsItems{coreResource: resource},

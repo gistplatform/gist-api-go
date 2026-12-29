@@ -1,8 +1,8 @@
 # gist-api-go
 
-A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, news, file uploads and ecommerce.
+A dependency-free Go client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections and article redirects, news, file uploads and ecommerce.
 
-The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 130 public operations, and returns plain maps instead of model objects.
+The module is `github.com/gistplatform/gist-api-go`, imported as package `gist`. It uses only the Go standard library, exposes all 135 public operations, and returns plain maps instead of model objects.
 
 ## Installation
 
@@ -148,7 +148,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
 | `client.TokenInfo` | Yes, with any valid token |
-| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, assets, news, ecommerce | No: API key only |
+| Everything else: `contacts.batch_status`, `contacts.companies`, `contacts.add_company`, `contacts.remove_company`, `events.track`, subscription types, segments, forms, campaigns, companies, company properties, contact and company notes, pipelines, stages, deals, articles, collections, article redirects, assets, news, ecommerce | No: API key only |
 
 Read-only API keys allow GET requests and `conversations.search` (`POST /conversations/search`); any other write returns HTTP 403 `*gist.PermissionError`. The workspace comes from the credential; there is no public workspace ID or secret parameter. The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`*gist.RateLimitError`); the client retries them as described under [Retries](#retries).
 
@@ -603,6 +603,38 @@ for pageNumber := 1; ; pageNumber++ {
 
 Article and collection IDs are `slug_id` strings; `ArticleParams.ParentID` and `SecondaryIDs` and `CollectionParams.ParentCollectionID` are collection IDs. Article translations require `title`, `html_text` and `author_id` and default to `status: "draft"`; collection translations are locale maps with `name`, `description` and `icon`. `Articles.Search` uses `GET /articles/search` with `Language` (not `locale`) and returns only published articles. Deleting an article or collection returns the whole `{"message": ...}` body. Create/update validation failures sometimes arrive as HTTP 200 with `errors` and return `*gist.UnprocessableEntityError` retaining status 200. `ArticleParams.ParentID` and `CollectionParams.ParentCollectionID` are `*string` pointers; explicit `null` or empty values can be carried through `Extra`. Content resources are API key only.
 
+## Article redirects
+
+```go
+// List redirects with optional locale, literal search text, page and per_page (up to 100)
+page := must(client.ArticleRedirects.List(ctx, gist.ArticleRedirectListParams{
+	Locale:  "en",
+	Q:       "100% old",
+	Page:    1,
+	PerPage: 25,
+}))
+for _, redirect := range page.Items {
+	fmt.Println(redirect["from_url"])
+}
+
+must(client.ArticleRedirects.Find(ctx, 8))
+must(client.ArticleRedirects.Create(ctx, gist.ArticleRedirectParams{
+	FromURL:    "/article/42-old.md?ref=email",
+	Locale:     "en",
+	TargetType: "article",
+	TargetID:   71,
+	Anchor:     ptr("#tags"),
+}))
+// Update replaces the destination; omitting Anchor clears it.
+must(client.ArticleRedirects.Update(ctx, 8, gist.ArticleRedirectParams{
+	TargetType: "collection",
+	TargetID:   99,
+}))
+deleted := must(client.ArticleRedirects.Delete(ctx, 8)) // {"id": 8, "deleted": true}
+```
+
+`ArticleRedirects.List` sends `GET /article_redirects` with `Locale`, `Q`, `Page` and `PerPage` (maximum 100), returns a `*gist.Page` whose records come from `redirects` and whose metadata comes from `page`, and follows server next links with the query filters preserved. `FromURL` and `Locale` select the source; `TargetType` is `article`, `collection` or `help_center`, with `TargetID` required for articles and collections and optional `Anchor` for article destinations. `Update` replaces the whole destination, so omitting `Anchor` or sending it as `nil` clears it; source edits such as `FromURL` or `Locale` are forwarded and rejected by the server with `422`. `Delete` sends a bodyless `DELETE` and returns the whole `{"id": ..., "deleted": true}` body; the `deleted` marker makes a body containing `errors` raise `*gist.UnprocessableEntityError`. Article redirects are API key only: read-only keys can list and find, but creating, updating or deleting returns `*gist.PermissionError`. Use `Extra` to send explicit JSON `null` or custom fields. `TargetID` and `Anchor` are optional, and `Anchor` is a `*string`.
+
 ## Assets
 
 ```go
@@ -837,7 +869,7 @@ To construct API errors in tests, use `NewAPIError`, `NewAPIErrorFromResponse` o
 
 **Raw bodies are sensitive.** The client redacts its own access token from error messages, response bodies, header values and structured error fields if the server echoes it. Other private data may remain. Avoid logging these fields or the underlying network error, which can include lookup queries.
 
-Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record, list key or whole-body marker and gets that instead, it returns `*gist.UnprocessableEntityError` whose `Status` is 200 and whose message is the first error message, or `The API returned errors with HTTP 200` when none is usable. The presence of the expected key wins even if `errors` is present. Whole-body methods without a marker (`Contacts.BatchStatus`, `SubscriptionTypes.Subscribe`, `SubscriptionTypes.Unsubscribe`, `Forms.Subscribe`, `Campaigns.Subscribe`, `Campaigns.Unsubscribe`) return such bodies unchanged. Whole-body marker operations (`Client.TokenInfo` expects `workspace_id`, `Contacts.BatchCreate` expects `batch_id`, and deletes of articles, collections and news items expect `message`) return the same `UnprocessableEntityError`.
+Some API failures come back as HTTP 200 with a body such as `{"errors": ["Something went wrong. Please try again later."]}`. When a method expects a record, list key or whole-body marker and gets that instead, it returns `*gist.UnprocessableEntityError` whose `Status` is 200 and whose message is the first error message, or `The API returned errors with HTTP 200` when none is usable. The presence of the expected key wins even if `errors` is present. Whole-body methods without a marker (`Contacts.BatchStatus`, `SubscriptionTypes.Subscribe`, `SubscriptionTypes.Unsubscribe`, `Forms.Subscribe`, `Campaigns.Subscribe`, `Campaigns.Unsubscribe`) return such bodies unchanged. Whole-body marker operations (`Client.TokenInfo` expects `workspace_id`, `Contacts.BatchCreate` expects `batch_id`, `ArticleRedirects.Delete` expects `deleted`, and deletes of articles, collections and news items expect `message`) return the same `UnprocessableEntityError`.
 
 Error messages use the first structured error's `code` and non-empty `message`, then the first useful string when there are no object entries, then top-level `errors` string, top-level `message`, top-level `error`, and finally `HTTP <status>` (or `The API returned errors with HTTP <status>` for 2xx error bodies). Non-JSON error bodies preserve the raw body and fallback status message. Invalid UTF-8 is replaced with U+FFFD. An empty or whitespace-only 2xx response returns a nil map for object methods (or an empty page for list methods) before envelope wrapping. Invalid non-empty JSON in a 2xx response returns plain `*gist.APIError` with `Message: "Invalid JSON in response (HTTP <status>)"`, raw body, headers and no retry.
 
@@ -896,7 +928,7 @@ golangci-lint run ./...
 go run ./cmd/parity
 ```
 
-Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (130 operations and 442 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
+Tests are offline and use `net/http/httptest` fixtures; unit tests and CI never call the live Gist API. The parity command runs standalone against its checked-in inventory (135 operations and 452 contract case IDs) and marks only the approved CORE-038 Go difference. When a contract checkout is available locally, pass its path to also check for drift without exposing it to CI:
 
 ```sh
 go run ./cmd/parity <path-to-contract.md>
